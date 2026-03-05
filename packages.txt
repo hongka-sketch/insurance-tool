@@ -1,5 +1,5 @@
 ghostscript
-libgl1-mesa-glx
+libgl1
 libreoffice
 default-jdk
 fonts-wqy-zenhei
@@ -7,4 +7,5 @@ fonts-wqy-microhei
 xfonts-wqy
 fonts-arphic-ukai
 fonts-arphic-uming
+
 
