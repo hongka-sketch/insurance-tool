@@ -237,6 +237,44 @@ def extract_numeric_value_from_string(string):
     numbers = re.findall(r'\d+', string)
     return ''.join(numbers) if numbers else "N/A"
 
+def extract_surrender_summary(pdf_path, page_num):
+    """從倒數第七頁「補充說明摘要之概覽 - 現金提取」中提取三個值：
+    第一行「於X歲（翌年歲）時之退保價值總額」→ (歲數, 該行總額)，
+    第二行「於Y歲（翌年歲）時之退保價值總額」→ 該行總額。
+    返回 (歲數, 總額1, 總額2)，失敗返回 ("N/A", "N/A", "N/A")。"""
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            text = pdf.pages[page_num - 1].extract_text() or ""
+            rows = []
+            for line in text.split('\n'):
+                if "退保價值總額" not in line:
+                    continue
+                m = re.search(r'於(\d+)歲', line)
+                nums = [n.replace(',', '') for n in re.findall(r'[\d,]+', line)
+                        if n.replace(',', '').isdigit()]
+                if m and nums:
+                    rows.append((m.group(1), nums[-1]))
+            if len(rows) >= 2:
+                return rows[0][0], rows[0][1], rows[1][1]
+    except Exception:
+        pass
+    return "N/A", "N/A", "N/A"
+
+def get_decimal_value_by_text_search(pdf_path, page_num, keyword):
+    """在指定頁中找含 keyword 的行，取該行最後一個數字（支持小數，如 1,533.13）。"""
+    try:
+        with pdfplumber.open(pdf_path) as pdf:
+            text = pdf.pages[page_num - 1].extract_text() or ""
+            for line in text.split('\n'):
+                if keyword in line:
+                    nums = re.findall(r'[\d,]+\.\d+|[\d,]+', line)
+                    nums = [n.replace(',', '') for n in nums]
+                    if nums:
+                        return nums[-1]
+    except Exception:
+        pass
+    return "N/A"
+
 # --- Streamlit 界面 ---
 
 st.set_page_config(page_title="PDF 計劃書工具", layout="centered")
@@ -300,9 +338,7 @@ if st.button("🚀 開始處理"):
                         target_page = find_page_by_keyword("temp_pdf.pdf", "退保價值之説明摘要") or 6
                         doc_fitz = fitz.open("temp_pdf.pdf")
                         page_num_g_h = len(doc_fitz) - 6
-                        g = extract_table_value("temp_pdf.pdf", page_num_g_h, 11, 5)
-                        h = extract_table_value("temp_pdf.pdf", page_num_g_h, 12, 5)
-                        s = extract_numeric_value_from_string(extract_table_value("temp_pdf.pdf", page_num_g_h, 11, 0))
+                        s, g, h = extract_surrender_summary("temp_pdf.pdf", page_num_g_h)
                         i = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 56")
                         j = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 66")
                         k = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 76")
@@ -332,9 +368,7 @@ if st.button("🚀 開始處理"):
                                 n, o, p = extract_nop_from_filename(new_pdf_file.name)
                                 new_doc_fitz = fitz.open("temp_new_pdf.pdf")
                                 p_q_r = len(new_doc_fitz) - 6
-                                q = extract_table_value("temp_new_pdf.pdf", p_q_r, 11, 5)
-                                r = extract_table_value("temp_new_pdf.pdf", p_q_r, 12, 5)
-                                s_new = extract_numeric_value_from_string(extract_table_value("temp_new_pdf.pdf", p_q_r, 11, 0))
+                                s_new, q, r = extract_surrender_summary("temp_new_pdf.pdf", p_q_r)
                                 values.update({"n": n, "o": o, "p": p, "q": q, "r": r, "s": s_new})
                             else:
                                 merge_start = "在人生的重要阶段提取："
@@ -369,8 +403,7 @@ if st.button("🚀 開始處理"):
                         g = get_value_by_text_search(temp_name, target_page_summary, "@ANB 86")
                         h = get_value_by_text_search(temp_name, target_page_summary, "@ANB 96")
                         target_page_d = find_page_by_keyword(temp_name, "建議書摘要") or 5
-                        d_vals = extract_row_values(temp_name, target_page_d, "CIP2") or extract_row_values(temp_name, target_page_d, "CIM3")
-                        d = d_vals[3] if len(d_vals) > 3 else "N/A"
+                        d = get_decimal_value_by_text_search(temp_name, target_page_d, "每年應付總額")
                         all_values.update({f"d{suffix}": d, f"e{suffix}": e, f"f{suffix}": f, f"g{suffix}": g, f"h{suffix}": h})
                     
                     output_docx = process_word_template(template_path, all_values)
