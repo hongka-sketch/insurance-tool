@@ -403,7 +403,7 @@ if st.button("🚀 開始處理"):
                         g = get_value_by_text_search(temp_name, target_page_summary, "@ANB 86")
                         h = get_value_by_text_search(temp_name, target_page_summary, "@ANB 96")
                         target_page_d = find_page_by_keyword(temp_name, "建議書摘要") or 5
-                        d = get_decimal_value_by_text_search(temp_name, target_page_d, "每年應付總額")
+                        d = get_decimal_value_by_text_search(temp_name, target_page_d, "投保時每年總保費")
                         all_values.update({f"d{suffix}": d, f"e{suffix}": e, f"f{suffix}": f, f"g{suffix}": g, f"h{suffix}": h})
                     
                     output_docx = process_word_template(template_path, all_values)
