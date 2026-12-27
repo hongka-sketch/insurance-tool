@@ -36,5 +36,59 @@ def savings(age, annual):
         if target <= age:
             continue
         rate = DATA['TRST'].get(str(target-age))
-        result[target] = int(scale(annual, rate, 1, '1')) if rate and 5000 <= annual <= 100000 else None
+        result[target] = int(scale(annual, rate, 1, '1')) if rate is not None and 5000 <= annual <= 100000 else None
     return result
+
+
+# 年度系数分别为每单位名义金额的保证价值和未限幅的保证价值加终期红利。
+CURVE = {int(n): pair for n, pair in json.loads(Path(__file__).with_name("withdrawal.json").read_text()).items()}
+
+
+def project(age, annual, periods, curve=CURVE):
+    """保费年初缴，提取在年末。返回末次提取和 101 岁时的演示余额。"""
+    if not 1 <= age <= 64 or not 5000 <= annual <= 100000 or not periods:
+        return None
+    stop = age
+    cash = {}
+    for start, end, amount in periods:
+        if not stop < start <= end <= 101 or start-age < 6 or amount <= 0:
+            return None
+        cash.update(dict.fromkeys(range(start, end+1), amount))
+        stop = end
+    nominal = 5*annual
+    bonus = limit = 0
+    for target in range(age+1, 102):
+        n = target-age
+        draw = cash.get(target, 0)
+        limit = (limit + (annual if n<=5 else 0))*1.065 - draw
+        if n < 3:
+            continue
+        if n not in curve:
+            return None
+        guaranteed, combined = curve[n]
+        bonus = bonus*1.015 + nominal*.015 - draw
+        if bonus < 0:
+            nominal += bonus/combined
+            bonus = 0
+        if nominal < 5000 or limit < nominal*guaranteed + bonus:
+            return None
+        value = min(int(limit), int(nominal*combined + bonus + .5))
+        if target == stop:
+            remaining = value
+    return remaining, value
+
+
+def level_draw(age, annual, start, end, reserve=0, curve=CURVE, earlier=()):
+    """按目标余额反求可演示的整美元年提取额，不代表合同上限。"""
+    if reserve < 0 or not age < start <= end <= 101:
+        return None
+    # 首次提取前的累计现金流是可能领取额的上界。
+    low, high = 0, int(5*annual*1.065**(start-age))+1
+    while low+1 < high:
+        amount = (low+high)//2
+        values = project(age,annual,[*earlier,(start,end,amount)],curve)
+        if values and values[0] >= reserve:
+            low = amount
+        else:
+            high = amount
+    return low or None

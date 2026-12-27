@@ -79,7 +79,8 @@ def savings(doc, v, stages):
             if age <= v['a']:
                 remove(p)
             else:
-                replace(p, f"{age}岁    {fmt(v['ijklm'[(age-56)//10]])} 美元")
+                amount = v['ijklm'[(age-56)//10]]
+                replace(p, f"{age}岁    " + (f"{fmt(amount)} 美元" if amount is not None else "未覆盖，待核对"))
         else:
             replace(p, expression(p.text, v))
     doc.add_paragraph("人民币按每美元约 7 元示意。提取将影响后续保单价值，未计汇率变化。")
@@ -185,57 +186,6 @@ def pdf(data):
                         '--convert-to', 'pdf', '--outdir', tmp, str(src)],
                        env=env, check=True, timeout=75, capture_output=True)
         return src.with_suffix('.pdf').read_bytes()
-
-
-def beautiful(product, people, source, original):
-    ink, green, gold = (0.05, .19, .24), (.03, .46, .43), (.96, .73, .36)
-    white, pale, gray = (1, 1, 1), (.91, .96, .95), (.32, .41, .45)
-    with fitz.open() as out, fitz.open(stream=original, filetype="pdf") as details:
-        for idx, person in enumerate(people, 1):
-            page = out.new_page(width=595, height=842)
-
-            def box(x, y, w, h, color):
-                page.draw_rect((x, y, x+w, y+h), color=None, fill=color)
-
-            def label(x, y, text, size=12, color=ink, font='china-s'):
-                if font != 'china-s':
-                    page.insert_text((x, y), str(text), fontsize=size, fontname=font, color=color)
-                    return
-                for part in re.findall(r'[ -~]+|[^ -~]+', str(text)):
-                    face = 'helv' if part.isascii() else 'china-s'
-                    page.insert_text((x, y), part, fontsize=size, fontname=face, color=color)
-                    x += fitz.get_text_length(part, fontname=face, fontsize=size)
-
-            box(0, 0, 595, 216, ink)
-            box(38, 35, 26, 3, gold)
-            label(38, 65, f"{product}    /    USD                                   {idx:02}    /    {len(people):02}", 12, gold, 'hebo')
-            label(38, 119, NAMES[product] + ('   储蓄概览' if product=='TRST' else '   保障概览'), 28, white)
-            label(39, 152, person['label'], 13, white)
-            for j, (title, value) in enumerate(person['metrics']):
-                x = 38 + j*176
-                box(x, 181, 166, 94, pale)
-                label(x+13, 208, title, 11, green)
-                label(x+13, 249, fmt(value), 18, ink, 'hebo')
-            label(38, 325, '不提取时的退保价值' if product=='TRST' else '身故或严重疾病保障', 19)
-            label(38, 349, '以下为不同年龄的独立演示，含非保证利益，不能相加。', 11, gray)
-            points = person['points']
-            peak = max([v for a,v in points]+[1])
-            for j,(age, value) in enumerate(points):
-                y = 389+j*43
-                label(39, y+4, f'{age} 岁')
-                box(110, y-8, 278, 11, pale)
-                box(110, y-8, 278*value/peak, 11, green if j<len(points)-1 else (.82,.53,.15))
-                label(407, y+4, fmt(value), 15, ink, 'hebo')
-            box(38, 608, 519, 102, pale)
-            label(52, 636, person['heading'], 14, green)
-            for j,t in enumerate(person['notes']):
-                label(52, 663+22*j, t, 10)
-            label(38, 758, source, 11, green)
-            label(38, 782, NOTE, 10, gray)
-            box(38, 801, 519, 1, pale)
-            label(38, 820, '详细说明见附页', 9, gray)
-        out.insert_pdf(details)
-        return out.tobytes(garbage=4, deflate=True)
 
 
 def stage_lines(periods, end, q, r):

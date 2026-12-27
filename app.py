@@ -5,6 +5,7 @@ import streamlit as st
 import estimates
 import learning
 import reports
+import poster
 from uploads import read_health, read_savings
 
 
@@ -24,14 +25,15 @@ def export(key, product, values, people, source, template, stages=(), html=False
             st.error("PDF 转换失败，可先下载 Word，稍后重试。")
     cols = st.columns(3)
     for col, (title, data, ext) in zip(cols, [('Word 版', doc, 'docx'), ('PDF 版', pdf, 'pdf'),
-                                            ('美化版 PDF', None, 'pdf')]):
-        if title == '美化版 PDF' and pdf:
+                                            ('A4 PNG', None, 'png')]):
+        if ext == 'png':
             try:
-                data = reports.beautiful(product, people, source, pdf)
+                data = poster.render(product, people, source, doc)
             except Exception:
-                st.error("图表页生成失败，原版文件仍可下载。")
+                st.error("图片生成失败，原版文件仍可下载。")
         if data:
-            mime = 'application/pdf' if ext == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            mime = {'png':'image/png', 'pdf':'application/pdf',
+                    'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}[ext]
             col.download_button(title, data, f"{product}概览-{title}.{ext}", mime,
                                 key=key+ext+title, on_click="ignore", use_container_width=True)
     if html and 'f' in values and 'i' in values:
@@ -47,21 +49,16 @@ def show_health(product, entries, key, source):
                        [age, amount/10000 if amount%10000 else amount//10000, term, premium, *points])})
         people.append(dict(label=f"{age} 岁  ·  {sex}  ·  {'吸烟' if smoke else '不吸烟'}  ·  {term} 年缴",
                            term=term, extra=extra, metrics=[("初始保额", amount), ("每年保费", premium), ("累计保费", premium*term)],
-                           points=list(zip(estimates.AGES[1:], points)), heading="保障说明",
-                           notes=[f"前 10 个保单年度额外保障 {reports.fmt(amount/2)} 美元。" if extra else "未含额外保障。",
-                                  "不同理赔项目的适用条件和赔付次数请查阅条款。"]))
+                           points=list(zip(estimates.AGES[1:], points))))
     filename = ['one', 'two', 'three', 'four'][len(entries)-1] + ('1' if product=='CIP2' else '2')
     export(key, product, values, people, source, filename+'.docx')
 
 
 def show_savings(v, key, source, template='savings1.docx', stages=(), html=False):
-    points = [(age, v[k]) for age, k in zip(estimates.AGES, 'ijklm') if age > v['a']]
+    points = [(age, v[k]) for age, k in zip(estimates.AGES, 'ijklm') if age > v['a'] and v[k] is not None]
     person = dict(label=f"{v['a']} 岁  ·  {v['c']} 年缴  ·  美元保单",
-                  metrics=[('每年保费', v['b']), ('累计保费', v['b']*v['c']), (f"{points[-1][0]} 岁演示", points[-1][1])],
-                  points=points, heading="连续提取方案" if 'f' in v else "不提取方案",
-                  notes=reports.cash_lines(v) if 'f' in v else ["各年龄的退保金额包含非保证红利。", "提前退保可能低于累计缴费。"])
-    if stages and 'f' not in v:
-        person.update(heading="分阶段提取",notes=[stages[-1], "各阶段安排见附页。"])
+                  metrics=[('每年保费', v['b']), ('累计保费', v['b']*v['c']), (f"不提取 · {points[-1][0]} 岁", points[-1][1])],
+                  points=points)
     export(key, 'TRST', v, [person], source, template, stages, html)
 
 
@@ -103,7 +100,7 @@ def health(product):
 def savings():
     st.subheader("信守明天")
     st.caption("美元 · 中国内地 · 5 年缴 · 普通年缴，不含预缴优惠")
-    st.warning("只估算不提取时的退保价值。年缴 5,000 至 100,000 美元内，部分年度可按历史系数计算。版本、红利和取整均会影响结果。提取后余额须手填，不计算最高可提取额。")
+    st.warning("历史演示试算，非保证收益。限年缴 5,000–100,000 美元、缴费 5 年。第 6 个保单年度末起可试算提取。版本、红利、限额与取整可能改变结果，正式投保请核对建议书。")
     a,b = st.columns(2)
     age = a.number_input("投保翌年岁（ANB）", 1, 64, 40)
     annual = b.number_input("每年保费（美元）", 1, 10000000, 10000)
@@ -113,51 +110,113 @@ def savings():
     st.markdown("#### 不提取时的退保价值")
     override = st.checkbox("按建议书修改退保价值")
     for col, (target, value) in zip(st.columns(len(base)), base.items()):
+        if value is None and not override and 5000 <= annual <= 100000:
+            col.caption(f"{target} 岁未覆盖")
+            v['ijklm'[estimates.AGES.index(target)]] = None
+            continue
         if override or value is None:
             value = col.number_input(f"{target} 岁（美元）",0,10**12,value,key=prefix+str(target))
         else:
             col.metric(f"{target} 岁", reports.fmt(value))
         v['ijklm'[estimates.AGES.index(target)]] = value
     stages = []
-    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], horizontal=True)
-    if mode == '连续提取':
-        st.caption("请按同一份正式提取演示填写，起止年龄均计入。")
-        x,y,z = st.columns(3)
-        start = x.number_input("起始年龄", age+1, 100, max(age+1,61))
-        end = y.number_input("结束年龄", start, 100, max(start,90))
-        cash = z.number_input("每年提取（美元）",1,10**9,None)
-        x,y = st.columns(2)
-        schedule = f"{prefix}{start}-{end}-{cash}"
-        v.update(d=start,e=end,f=cash,s=end,
-                 g=x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=schedule+'g'),
-                 h=y.number_input("101 岁退保价值",0,10**12,None,key=schedule+'h'))
-    if mode == '分阶段提取':
-        st.caption("按同一份建议书填写 2 至 3 个不重叠的阶段，单次提取填相同的起止年龄。")
+    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], index=1, horizontal=True)
+    source = "不提取金额为历史估算或手填"
+    if mode != "不提取":
+        st.caption("提取在保单年度末发生，起止年龄都算在内。各项均以美元计。")
+        with st.expander("试算依据和适用范围"):
+            st.write("模型先从归原红利扣款，不足时减少名义金额。历史样本按每年 1.5% 模拟归原红利，按 6.5% 限制演示现金流，并保留至少 5,000 美元名义金额。名义金额不等于退保价值。")
+            st.write("反推按每年相同金额、末次提取后保留指定余额计算。历史主要覆盖第 6–29 年开始的长期提取。它不是官方最高额度，也不保证可以持续领取。分阶段、短期及很晚开始的方案验证较少。")
+        continuous = mode == '连续提取'
         periods = []
-        for i in range(st.radio("阶段数", [2,3],horizontal=True)):
-            x,y,z = st.columns(3)
-            start = x.number_input(f"阶段 {i+1} 开始年龄",age+1,100,None)
-            end = y.number_input(f"阶段 {i+1} 结束年龄",age+1,100,None)
-            cash = z.number_input(f"阶段 {i+1} 每年提取",1,10**9,None)
+        auto = False
+        if continuous:
+            method = st.radio("提取金额", ["自动反推","指定每年金额"], horizontal=True)
+            x,y = st.columns(2)
+            start = x.number_input("起始年龄", age+1, 101, max(age+6,61))
+            end = y.number_input("结束年龄", start, 101, max(start,90))
+            auto = method == "自动反推"
+            if auto:
+                reserve = st.number_input("末次提取后希望至少保留（美元）",0,10**12,0,
+                                          help="填 0 仅取消额外的留存要求，仍受模型约束。")
+                cash = estimates.level_draw(age,annual,start,end,reserve)
+                if not cash:
+                    st.warning("在当前范围内无法反推。请检查提取年期、年缴金额和留存要求，或改用指定金额。")
+                    return
+            else:
+                cash = st.number_input("每年提取（美元）",1,10**9,None)
+                if cash is None:
+                    return
             periods.append((start,end,cash))
-        if any(None in row for row in periods):
-            st.info("请填完各阶段的提取安排。")
-            return
-        if any(a>b or (i and a<=periods[i-1][1]) for i,(a,b,_) in enumerate(periods)):
-            st.error("请按时间顺序填写，阶段不能重叠。")
-            return
+            v.update(d=start,e=end,f=cash,s=end)
+        else:
+            st.warning("分阶段提取为探索性试算，样本少。单次提取填相同的起止年龄。")
+            count = st.radio("阶段数", [2,3],horizontal=True)
+            auto = st.checkbox("固定前面各阶段，自动反推最后阶段的年提取额")
+            if auto:
+                reserve = st.number_input("最后阶段结束后希望保留（美元）",0,10**12,0)
+            for i in range(count):
+                x,y,z = st.columns(3)
+                start = x.number_input(f"阶段 {i+1} 开始年龄",age+1,101,None)
+                end = y.number_input(f"阶段 {i+1} 结束年龄",age+1,101,None)
+                if auto and i==count-1:
+                    cash = None
+                    if start and end and not any(None in row for row in periods):
+                        cash = estimates.level_draw(age,annual,start,end,reserve,earlier=periods)
+                        if not cash:
+                            st.warning("无法反推，请检查阶段是否重叠，或调整前期提取与留存要求。")
+                            return
+                        z.metric("末段每年提取", reports.fmt(cash))
+                else:
+                    cash = z.number_input(f"阶段 {i+1} 每年提取",1,10**9,None)
+                periods.append((start,end,cash))
+            if any(None in row for row in periods):
+                st.info("请填完各阶段的提取安排。")
+                return
+            if any(a>b or (i and a<=periods[i-1][1]) for i,(a,b,_) in enumerate(periods)):
+                st.error("请按时间顺序填写，阶段不能重叠。")
+                return
         end = periods[-1][1]
-        x,y = st.columns(2)
-        g = x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=f"{prefix}{periods}g")
-        h = y.number_input("101 岁退保价值",0,10**12,None,key=f"{prefix}{periods}h")
-        if g is None or h is None:
-            st.info("请补全两个提取后余额。")
-            return
-        stages = reports.stage_lines(periods, end, g, h)
-    if None in v.values():
+        result = estimates.project(age,annual,periods)
+        if periods[0][0]-age>29:
+            st.warning("开始年份超过主要样本范围，结果仅供探索。")
+        if not result:
+            st.warning("超出样本范围或触及余额限制。请减少提取、推迟开始，或按正式建议书填写两个余额。")
+        manual = not result or st.checkbox("改用建议书中的提取后余额")
+        if manual:
+            x,y = st.columns(2)
+            ident = f"{prefix}{periods}"
+            g = x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=ident+'g')
+            h = g if end==101 else y.number_input("101 岁退保价值",0,10**12,None,key=ident+'h')
+            if g is None or h is None:
+                return
+            source = "提取后余额为手填，其他金额为估算或手填"
+        else:
+            g,h = result
+            source = ("等额提取" if continuous else "分阶段提取（样本有限）") + "按历史模型试算，非官方额度"
+            if override:
+                source += "，不提取金额含手填"
+        if auto:
+            source = ("末段反推" if not continuous else "自动反推") + "，领取额微调可显著改变余额。" + source
+            st.warning("反推结果接近模型边界，不是保证领取额。即使每年只差几美元，远期余额也可能相差数万。")
+        total = sum((b-a+1)*n for a,b,n in periods)
+        x,y=st.columns(2)
+        x.metric("每年提取" if continuous else "提取阶段数", reports.fmt(cash) if continuous else len(periods))
+        y.metric("累计提取", reports.fmt(total))
+        x,y=st.columns(2)
+        x.metric(f"{end} 岁提取后余额",reports.fmt(g))
+        y.metric("101 岁退保价值",reports.fmt(h))
+        if not manual and cash>10:
+            lower = estimates.project(age,annual,[*periods[:-1],(start,end,cash-10)])
+            if lower:
+                st.info(f"{'每年' if continuous else '最后阶段每年'}少提 10 美元，{end} 岁余额约 {lower[0]:,} 美元，101 岁约 {lower[1]:,} 美元。")
+        if continuous:
+            v.update(g=g,h=h)
+        else:
+            stages = reports.stage_lines(periods, end, g, h)
+    if None in v.values() and (override or not 5000 <= annual <= 100000):
         st.info("请根据建议书补全空白金额。")
         return
-    source = "不提取金额为历史估算或手填" + ("，提取方案及余额为手填" if 'f' in v or stages else "")
     show_savings(v,'TRST',source,stages=stages)
 
 
