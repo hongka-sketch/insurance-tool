@@ -13,6 +13,7 @@ from docx import Document
 from docx.shared import Pt, RGBColor
 
 NAMES = {"TRST": "信守明天", "CIM3": "诚保一生", "CIP2": "危疾守护宝"}
+CLAIM_NOTE = "实际赔付受疾病定义、既往理赔及合同条件限制。"
 NOTE = "金额为美元，含非保证利益，实际金额可能更低。以正式建议书及保单条款为准。"
 
 
@@ -118,7 +119,7 @@ def illness(doc, v, people):
                 if "年纪的保额" in text:
                     text = "各年龄身故或严重疾病保障演示（含非保证红利）"
                 if "自然身故" in text or "免税传承" in text:
-                    text = "实际赔付受疾病定义、既往理赔及合同条件限制。"
+                    text = CLAIM_NOTE
                 if "送50%" in text and len(people) == 1 and not people[0]['extra']:
                     text = "本方案未含额外保障"
                 elif "额外送" in text and len(people) == 1 and not people[0]['extra']:

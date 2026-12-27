@@ -28,7 +28,7 @@ def export(key, product, values, people, source, template, stages=(), html=False
                                             ('A4 PNG', None, 'png')]):
         if ext == 'png':
             try:
-                data = poster.render(product, people, source, doc)
+                data = poster.render(product, people, doc)
             except Exception:
                 st.error("图片生成失败，原版文件仍可下载。")
         if data:

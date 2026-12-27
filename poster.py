@@ -5,7 +5,7 @@ import re
 import pymupdf as fitz
 from docx import Document
 
-from reports import NAMES, fmt
+from reports import CLAIM_NOTE, NAMES, fmt
 
 
 def rgb(hexcode):
@@ -42,14 +42,14 @@ def ledger(document, product):
             if t.startswith(('连续提取','分阶段提取')):
                 title = t
             elif t.startswith("人民币按"):
-                items.append(("换算说明",t))
+                continue
             else:
                 items.append((title if '退保价值' not in t else '提取后余额',t.removeprefix('提取后退保价值').strip()))
         return items
     items = []
     for name,*cells in rows(document):
         name = name.replace('\n','')
-        lines = [' '.join(c.split()) for c in cells]
+        lines = [' '.join(c.removesuffix(CLAIM_NOTE).split()) for c in cells]
         if name.startswith('各年龄'):
             name = '保障演示'
         items.append((name,'   /   '.join(lines)))
@@ -72,7 +72,7 @@ def wrap(text, size, limit):
     return lines+[line]
 
 
-def render(product, people, source, doc):
+def render(product, people, doc):
     accent = rgb(THEMES[product])
     content = Document(io.BytesIO(doc))
     items = ledger(content, product)
@@ -97,7 +97,7 @@ def render(product, people, source, doc):
             page.draw_circle((740,212),85+11*i,color=(.13,.31,.36),width=1)
         rect(0,202,800,300,PAPER)
         page.draw_circle((702,72),26,fill=GOLD,color=None)
-        text(44,44,product+'    /    USD',15,GOLD,True)
+        text(44,44,product+'    /    USD     ·     美元 : 人民币 ≈ 1:7',15,GOLD,True)
         text(44,103,NAMES[product]+('   储蓄概览' if product=='TRST' else '   保障概览'),36,WHITE)
         text(45,142,f"家庭方案   /   {len(people)} 人" if family else people[0]['label'],17,WHITE)
         metrics = people[0]['metrics']
@@ -112,7 +112,7 @@ def render(product, people, source, doc):
         y=285
         if not family:
             text(44,300,'不提取时的退保价值' if product=='TRST' else '各年龄身故或严重疾病保障',21)
-            text(545,300,'独立演示，不可累加  /  美元',13,MUTED)
+            text(667,300,'单位   美元',13,MUTED)
             points=people[0]['points']
             peak=max(1,max(v for a,v in points))
             step = (265 if product=='TRST' and len(items)<=4 else 200)/len(points)
@@ -128,7 +128,7 @@ def render(product, people, source, doc):
         # 每行保留模板原文及换算金额。多人共用一张图时按实际文字量排版。
         for size in range(18,5,-1):
             lines=[(name,wrap(t,size,558)) for name,t in items]
-            gap = min(39 if product=='TRST' else 22,(1047-y-sum(len(ls)*size*1.36 for _,ls in lines))/len(lines))
+            gap = min(90 if product=='TRST' else 22,(1085-y-sum(len(ls)*size*1.36 for _,ls in lines))/len(lines))
             if gap>=size*.55:
                 break
         if gap<0:
@@ -141,9 +141,6 @@ def render(product, people, source, doc):
             for j,line in enumerate(ls):
                 text(184,base+j*size*1.36,line,size,INK,False,558)
             y+=h
-        rect(44,1063,712,1,accent)
-        text(44,1087,source,14,accent)
-        text(44,1111,'金额为美元，含非保证利益，实际金额可能更低。以正式建议书及条款为准。'+(' 人民币按 1:7 示意。' if product!='TRST' else ''),13,MUTED,limit=710)
         # 导出前校验原模板中每个完整数字均能在图上找到。
         def numbers(t):
             return set(re.findall(r'\d+(?:,\d{3})*(?:\.\d+)?',t))

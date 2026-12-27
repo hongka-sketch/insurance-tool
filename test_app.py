@@ -2,6 +2,7 @@
 from io import BytesIO
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 import pymupdf
@@ -54,7 +55,12 @@ class OverviewTests(unittest.TestCase):
         doc = reports.word('savings1.docx','TRST',v,[],'示例')
         people=[dict(label='40 岁 · 5 年缴',metrics=[('每年保费',10000),('累计保费',50000),
                      ('96 岁演示',700000)],points=list(zip(estimates.AGES,[v[k] for k in 'ijklm'])))]
-        png = poster.render('TRST',people,'示例',doc)
+        insert = pymupdf.Page.insert_text
+        with patch.object(pymupdf.Page, 'insert_text', autospec=True, side_effect=insert) as draw:
+            png = poster.render('TRST',people,doc)
+        printed = ''.join(call.args[2] for call in draw.call_args_list)
+        self.assertNotRegex(printed, '示例|实际金额可能更低|正式建议书|未计汇率变化|不可累加')
+        self.assertIn('1:7', printed)
         self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n')
         pix = pymupdf.Pixmap(png)
         self.assertEqual((pix.width,pix.height,pix.xres),(2480,3508,300))
