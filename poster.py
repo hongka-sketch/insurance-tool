@@ -39,7 +39,7 @@ def ledger(document, product):
             if '未覆盖' in t:
                 items.append(("待核对",t))
                 continue
-            if not t or re.match(r'^\d+岁\s+',t) or t.startswith(('不提取时','总保费','信守明天')):
+            if not t or re.match(r'^\d+岁(?:\s+|人士 年存)',t) or t.startswith(('不提取时','总保费','信守明天')):
                 continue
             if t.startswith(('连续提取','分阶段提取')):
                 title = t
@@ -56,6 +56,55 @@ def ledger(document, product):
             name = '保障演示'
         items.append((name,'   /   '.join(lines)))
     return items
+
+
+def savings_cards(items, paid):
+    """只重排概览已有的金额。模板变化或阶段太多时保留原明细。"""
+    cards, periods, missing = [], [], []
+    number = r'([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)'
+    for name, line in items:
+        if name == '待核对':
+            missing.append(line)
+        elif name == '缴费计划':
+            match = re.fullmatch('年存'+number+'美金（'+number+r'万人民币），存(\d+)年，\3年保费储蓄共为'+number+'万美金（'+number+'万人民币）。', line)
+            if not match:
+                return
+            annual, yuan, years, total, converted = match.groups()
+            cards.append(('缴费计划', years+' 年缴', [
+                ('每年缴费 · 美元', annual, '约 '+yuan+' 万人民币'),
+                ('累计缴费 · 美元', fmt(paid), total+' 万美元 ≈ '+converted+' 万人民币')]))
+        elif name == '连续提取':
+            match = re.fullmatch(r'(\d+) 至 (\d+) 岁，每年 '+number+' 美元，共 '+number+' 美元。', line)
+            if not match:
+                return
+            start, end, annual, total = match.groups()
+            cards.append(('连续领取', start+' 至 '+end+' 岁', [
+                ('每年领取 · 美元',annual,''), ('累计领取 · 美元',total,'')]))
+        elif line.startswith('共提取'):
+            match = re.fullmatch('共提取 '+number+r' 美元。提取后退保价值为 (\d+) 岁 '+number+' 美元，101 岁 '+number+' 美元。', line)
+            if not match or not periods:
+                return
+            total, age, first, last = match.groups()
+            cards.append(('分段领取','独立方案',periods+[('累计领取',total,'美元')]))
+            periods = []
+        elif name.startswith('分阶段'):
+            match = re.fullmatch(r'(\d+) 至 (\d+) 岁，每年提取 '+number+' 美元。',line)
+            if not match:
+                return
+            start, end, annual = match.groups()
+            periods.append((start+' 至 '+end+' 岁',annual,'每年 · 美元'))
+        elif name == '提取后余额':
+            match = re.fullmatch(r'(\d+) 岁 '+number+r' 美元\s*/\s*101 岁 '+number+' 美元',line)
+            if not match:
+                return
+            age, first, last = match.groups()
+        else:
+            return
+        if name == '提取后余额' or line.startswith('共提取'):
+            cards.append(('领取后余额','退保价值',[
+                (age+' 岁 · 美元',first,''), ('101 岁 · 美元',last,'')]))
+    if 1 <= len(cards) <= 5 and not periods and all(len(cols)<=4 for _,_,cols in cards):
+        return cards, missing
 
 
 FONTS = {face: fitz.Font(fontfile=str(Path(__file__).with_name("fonts") / (face+".ttf")))
@@ -88,6 +137,7 @@ def render(product, people, doc):
     accent = rgb(THEMES[product])
     content = Document(io.BytesIO(doc))
     items = ledger(content, product)
+    savings = savings_cards(items, people[0]['metrics'][1][1]) if product=="TRST" else None
     family = len(people)>1
     if not family:
         items = [(name, re.sub(r' +(?=[1-9]\. |\d+岁：)', '\n', t)) for name,t in items]
@@ -139,6 +189,8 @@ def render(product, people, doc):
             points=people[0]['points']
             peak=max(1,max(v for a,v in points))
             height=154 if product=='TRST' and len(items)<=4 else 97
+            if savings and len(savings[0])==1:
+                height=380
             baseline=370+height
             step=712/len(points)
             rect(44,baseline,712,1,rgb('CFDAD9'))
@@ -158,24 +210,58 @@ def render(product, people, doc):
         text(615,y+9,'美元 : 人民币  ≈  1:7',14,MUTED)
         y+=29
         rect(44,y-2,712,2,accent)
-        # 保留保障明细及换算金额。多人共用一张图时按实际文字量排版。
-        for size in range(18,5,-1):
-            lines=[(name,wrap(t,size,558)) for name,t in items]
-            gap = min(90 if product=='TRST' else 22,(1085-y-sum(len(ls)*size*1.36 for _,ls in lines))/len(lines))
-            if gap>=size*.55:
-                break
-        if gap<0:
-            raise ValueError("明细超过单页空间")
-        for i,(name,ls) in enumerate(lines):
-            h=len(ls)*size*1.36+gap
-            rect(44,y,712,h,WHITE)
-            rect(44,y,124,h,rgb('EBEFEE'))
-            rect(44,y+h-0.7,712,.7,rgb('D7DFDE'))
-            base=y+gap/2+size
-            text(56,base,name,min(size,15),accent,"Strong",104)
-            for j,line in enumerate(ls):
-                text(184,base+j*size*1.36,line,size,INK,limit=558)
-            y+=h
+        if savings:
+            cards, missing = savings
+            if missing:
+                text(44,y+21,'  /  '.join(missing),14,MUTED)
+                y+=34
+            step=min(218,(1089-y)/len(cards))
+            for i,(label,subtitle,cols) in enumerate(cards):
+                top=y+i*step+7
+                mid=top+(step-14)/2
+                balance=label=='领取后余额'
+                rect(90,top,666,step-14,INK if balance else WHITE)
+                if i+1<len(cards):
+                    rect(61,mid,2,step,rgb('B6CEC7'))
+                page.draw_circle((62,mid),14,fill=INK if balance else accent,color=None)
+                text(57,mid+5,str(i+1),14,GOLD if balance else WHITE,'Strong')
+                text(110,mid-4,label,21,GOLD if balance else accent,'Title',124)
+                text(111,mid+23,subtitle,15,WHITE if balance else MUTED,'Body',126)
+                colwidth=508/len(cols)
+                if balance:
+                    amounts=[float(v.replace(',','')) for _,v,_ in cols]
+                for j,(caption,value,note) in enumerate(cols):
+                    x=248+j*colwidth
+                    rect(x,mid-step*.25,1,step*.5,rgb('3C5864' if balance else 'DFE8E6'))
+                    left=x+min(22,colwidth*.08)
+                    limit=colwidth*.85
+                    base=mid+(5 if note or balance else 21)
+                    text(left,base-36,caption,15,WHITE if balance else MUTED,'Body',limit)
+                    text(left,base,value,32,GOLD if balance else INK,'Title',limit)
+                    if note:
+                        text(left,base+26,note,15,accent,'Body',limit)
+                    if balance:
+                        rect(left,base+20,limit,4,rgb('405C69'))
+                        rect(left,base+20,limit*amounts[j]/max(1,*amounts),4,GOLD)
+        else:
+            # 保留保障明细及换算金额。多人共用一张图时按实际文字量排版。
+            for size in range(18,5,-1):
+                lines=[(name,wrap(t,size,558)) for name,t in items]
+                gap = min(90 if product=='TRST' else 22,(1085-y-sum(len(ls)*size*1.36 for _,ls in lines))/len(lines))
+                if gap>=size*.55:
+                    break
+            if gap<0:
+                raise ValueError("明细超过单页空间")
+            for i,(name,ls) in enumerate(lines):
+                h=len(ls)*size*1.36+gap
+                rect(44,y,712,h,WHITE)
+                rect(44,y,124,h,rgb('EBEFEE'))
+                rect(44,y+h-0.7,712,.7,rgb('D7DFDE'))
+                base=y+gap/2+size
+                text(56,base,name,min(size,15),accent,"Strong",104)
+                for j,line in enumerate(ls):
+                    text(184,base+j*size*1.36,line,size,INK,limit=558)
+                y+=h
         # 导出前校验原模板中每个完整数字均能在图上找到。
         def numbers(t):
             return set(re.findall(r'\d+(?:,\d{3})*(?:\.\d+)?',t))

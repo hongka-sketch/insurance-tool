@@ -94,6 +94,9 @@ class OverviewTests(unittest.TestCase):
         printed = ''.join(call.args[2] for call in draw.call_args_list)
         self.assertNotRegex(printed, '示例|实际金额可能更低|正式建议书|未计汇率变化|不可累加')
         self.assertIn('1:7', printed)
+        for label in ('连续领取','51 至 90 岁','累计领取','160,000','领取后余额'):
+            self.assertIn(label, printed)
+        self.assertNotIn('每年 4,000 美元，共', printed)
         self.assertEqual({call.kwargs['fontname'] for call in draw.call_args_list},
                          {'Title', 'Body', 'Strong'})
         self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n')
@@ -106,6 +109,19 @@ class OverviewTests(unittest.TestCase):
             text = ''.join(p.get_text() for p in pdf).replace(' ','')
             for expected in ('非保证','160,000','700,000','101岁'):
                 self.assertIn(expected,''.join(text.split()))
+
+    def test_savings_cards(self):
+        v = dict(a=40,b=10000,c=5,d=51,e=90,f=4000,g=100,h=200,s=90,
+                 i=None,j=150000,k=210000,l=400000,m=700000)
+        stages = reports.stage_lines([(51,70,3000),(71,90,5000)],90,45000,92500)
+        doc = reports.word('savings2.docx','TRST',v,[],'示例',stages)
+        items = poster.ledger(poster.Document(BytesIO(doc)), 'TRST')
+        cards, missing = poster.savings_cards(items,50000)
+        self.assertEqual([c[0] for c in cards], ['缴费计划','连续领取','领取后余额','分段领取','领取后余额'])
+        self.assertEqual([c[1] for c in cards[3][2]], ['3,000','5,000','160,000'])
+        self.assertEqual([c[1] for c in cards[4][2]], ['45,000','92,500'])
+        self.assertIn('56岁',missing[0])
+        self.assertIsNone(poster.savings_cards([('缴费计划','未知格式')],50000))
 
     def test_interface(self):
         app = AppTest.from_file(str(Path('app.py').resolve()), default_timeout=60).run()

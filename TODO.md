@@ -5,7 +5,7 @@
 - `uploads.py` 在内存中提取基本计划、年龄、保费、保障和逐年提取。表头或列序不匹配时拒绝生成，不按文件名猜金额。
 - `estimates.py` 使用 `coefficients.json` 的历史美元内地演示系数。重疾优先查相同条件费率，20 年缴不吸烟按同龄同性别的 10 万或 15 万档折算，CIP2 限 8–15 万，CIM3 限 8–20 万且仅超 10 万部分折减。保障按同龄同缴费期折算，8–20 万外仅限原档。储蓄按年度取退保价值与年费比值的中位数，早期年份也用尚未提取的逐年表。
 - `withdrawal.json` 按保单年度保存每单位名义金额的保证价值及其与终期红利之和。取五年缴历史样本的中位数，合并系数排除触及演示上限的行。仅存匿名参数。逐年扣款后按留存目标二分反推，非合同承诺。
-- `reports.py` 填充 `savings1/2.docx` 和 `one/two/three/four` 的 1、2 号模板，LibreOffice 用独立临时目录转 PDF。`poster.py` 从同一 Word 提取明细，校验数字并渲染独立 A4 PNG。图片专用字体在 `fonts/`，取自 Google Fonts 的 Noto Serif SC（标题 700）和 Noto Sans SC（正文 420、强调 700），按模板及导出代码字符用 FontTools 裁剪，许可见 `fonts/OFL.txt`。新增文字时检查缺字回退。上传储蓄连续提取另保留 `pic.html`。
+- `reports.py` 填充 `savings1/2.docx` 和 `one/two/three/four` 的 1、2 号模板，LibreOffice 用独立临时目录转 PDF。`poster.py` 从同一 Word 提取明细，校验数字并渲染独立 A4 PNG。TRST 的缴费、领取及余额按方案分组，按同一方案的较大余额绘制对比条，未知格式或超过三段退回明细表。图片专用字体在 `fonts/`，取自 Google Fonts 的 Noto Serif SC（标题 700）和 Noto Sans SC（正文 420、强调 700），按模板及导出代码字符用 FontTools 裁剪，许可见 `fonts/OFL.txt`。新增文字时检查缺字回退。上传储蓄连续提取另保留 `pic.html`。
 - `requirements.txt` 和 `packages.txt` 提供运行依赖、转换器和中文字体。推送 main 触发 Streamlit 部署。
 
 ## 约束与待办
