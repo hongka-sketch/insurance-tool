@@ -2,6 +2,7 @@
 import io
 import math
 import re
+from pathlib import Path
 
 import pymupdf as fitz
 from docx import Document
@@ -57,9 +58,12 @@ def ledger(document, product):
     return items
 
 
-def width(text, size, bold=False):
-    return sum(fitz.get_text_length(t, fontname='hebo' if bold else 'helv', fontsize=size)
-               if t.isascii() else size*len(t) for t in re.findall(r'[ -~]+|[^ -~]+',text))
+FONTS = {face: fitz.Font(fontfile=str(Path(__file__).with_name("fonts") / (face+".ttf")))
+         for face in ("Body", "Strong", "Title")}
+
+
+def width(text, size, face="Body"):
+    return FONTS[face].text_length(text, fontsize=size)
 
 
 def wrap(text, size, limit):
@@ -94,12 +98,15 @@ def render(product, people, doc):
             if w>0:
                 page.draw_rect((x,y,x+w,y+h), color=None,fill=color)
 
-        def text(x,y,t,size=15,color=INK,bold=False,limit=730):
-            size = min(size, size*limit/max(1,width(t,size,bold)))
-            for run in re.findall(r'[ -~]+|[^ -~]+',t):
-                face = ('hebo' if bold else 'helv') if run.isascii() else 'china-s'
-                page.insert_text((x,y),run,fontname=face,fontsize=size,color=color)
-                x += width(run,size,bold)
+        for face, font in FONTS.items():
+            page.insert_font(fontname=face, fontbuffer=font.buffer)
+
+        def text(x,y,t,size=15,color=INK,face="Body",limit=730):
+            size = min(size, size*limit/max(1,width(t,size,face)))
+            if not all(FONTS[face].has_glyph(ord(c)) for c in t):
+                face = "china-s"
+                size = min(size, limit/len(t))
+            page.insert_text((x,y),t,fontname=face,fontsize=size,color=color)
 
         rect(0,0,800,1132,PAPER)
         rect(0,0,800,211,INK)
@@ -112,8 +119,8 @@ def render(product, people, doc):
                      for x in range(440,801,4)]
             page.draw_polyline([(400,210),*ridge,(800,210)],fill=rgb(color),color=None)
         rect(44,36,25,2,GOLD)
-        text(81,42,product+'    /    USD',15,GOLD,True)
-        text(44,97,NAMES[product]+('   储蓄概览' if product=='TRST' else '   保障概览'),36,WHITE)
+        text(81,42,product+'    /    USD',15,GOLD,"Strong")
+        text(44,97,NAMES[product]+('   储蓄概览' if product=='TRST' else '   保障概览'),37,WHITE,"Title")
         text(45,136,f"家庭方案   /   {len(people)} 人" if family else people[0]['label'],16,WHITE,limit=395)
         rect(44,171,712,96,rgb('E2E6E3'))
         rect(44,168,712,96,WHITE)
@@ -123,11 +130,11 @@ def render(product, people, doc):
                 rect(x,187,1,58,rgb('DEE6E5'))
             text(x+20,197,('合计' if family else '')+title,14,MUTED)
             value = sum(p['metrics'][j][1] for p in people)
-            text(x+20,239,fmt(value),30,accent,True,198)
+            text(x+20,239,fmt(value),30,accent,"Strong",198)
 
         y=293
         if not family:
-            text(44,307,'不提取时的退保价值' if product=='TRST' else '各年龄身故或严重疾病保障',20)
+            text(44,307,'不提取时的退保价值' if product=='TRST' else '各年龄身故或严重疾病保障',20,INK,"Strong")
             text(684,306,'单位   美元',13,MUTED)
             points=people[0]['points']
             peak=max(1,max(v for a,v in points))
@@ -142,12 +149,12 @@ def render(product, people, doc):
                 rect(x-27,baseline-h,54,h,color)
                 if h>4:
                     rect(x-27,baseline-h,54,3,GOLD)
-                size=min(19,(step-8)/width(fmt(value),1,True))
-                text(x-width(fmt(value),size,True)/2,baseline-h-11,fmt(value),size,color,True)
+                size=min(19,(step-8)/width(fmt(value),1,"Strong"))
+                text(x-width(fmt(value),size,"Strong")/2,baseline-h-11,fmt(value),size,color,"Strong")
                 label=f'{age} 岁'
                 text(x-width(label,15)/2,baseline+25,label,15,MUTED)
             y=baseline+58
-        text(44,y+10,'保单明细' if product=='TRST' else '保障与保费明细',20)
+        text(44,y+10,'保单明细' if product=='TRST' else '保障与保费明细',20,INK,"Strong")
         text(615,y+9,'美元 : 人民币  ≈  1:7',14,MUTED)
         y+=29
         rect(44,y-2,712,2,accent)
@@ -165,9 +172,9 @@ def render(product, people, doc):
             rect(44,y,124,h,rgb('EBEFEE'))
             rect(44,y+h-0.7,712,.7,rgb('D7DFDE'))
             base=y+gap/2+size
-            text(56,base,name,min(size,15),accent,True,104)
+            text(56,base,name,min(size,15),accent,"Strong",104)
             for j,line in enumerate(ls):
-                text(184,base+j*size*1.36,line,size,INK,False,558)
+                text(184,base+j*size*1.36,line,size,INK,limit=558)
             y+=h
         # 导出前校验原模板中每个完整数字均能在图上找到。
         def numbers(t):

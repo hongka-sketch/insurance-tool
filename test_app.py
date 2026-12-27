@@ -94,6 +94,8 @@ class OverviewTests(unittest.TestCase):
         printed = ''.join(call.args[2] for call in draw.call_args_list)
         self.assertNotRegex(printed, '示例|实际金额可能更低|正式建议书|未计汇率变化|不可累加')
         self.assertIn('1:7', printed)
+        self.assertEqual({call.kwargs['fontname'] for call in draw.call_args_list},
+                         {'Title', 'Body', 'Strong'})
         self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n')
         pix = pymupdf.Pixmap(png)
         self.assertEqual((pix.width,pix.height,pix.xres),(2480,3508,300))
