@@ -1,5 +1,6 @@
 """由已填充的 Word 内容生成单张 A4，金额不从 PDF 截图识别。"""
 import io
+import math
 import re
 
 import pymupdf as fitz
@@ -12,8 +13,8 @@ def rgb(hexcode):
     return tuple(bytes.fromhex(hexcode)[i]/255 for i in range(3))
 
 
-INK, MUTED, PAPER, WHITE, GOLD = map(rgb, ('102F3B','47606A','F4F6F4','FFFFFF','F2BC66'))
-THEMES = {'TRST':'087C71','CIM3':'38599C','CIP2':'82503F'}
+INK, MUTED, PAPER, WHITE, GOLD = map(rgb, ('132F40','526874','F5F5F1','FFFFFF','F3CE8A'))
+THEMES = {'TRST':'08796C','CIM3':'345AA1','CIP2':'99513D'}
 
 
 def rows(document):
@@ -64,8 +65,15 @@ def width(text, size, bold=False):
 def wrap(text, size, limit):
     lines = []
     line = ''
-    for part in re.findall(r'[0-9][\d,.]*%?|[a-zA-Z]+|.',text):
-        if line and width(line+part,size)>limit:
+    for part in re.findall(r'[0-9][\d,.]*%?|[a-zA-Z]+|.',text,re.S):
+        if part == '\n':
+            lines.append(line)
+            line = ''
+            continue
+        if line and width(line+part,size)>limit and part not in '，。；：）%、':
+            if line.endswith('（'):
+                part = '（'+part
+                line = line[:-1]
             lines.append(line)
             line = ''
         line += part
@@ -77,6 +85,8 @@ def render(product, people, doc):
     content = Document(io.BytesIO(doc))
     items = ledger(content, product)
     family = len(people)>1
+    if not family:
+        items = [(name, re.sub(r' +(?=[1-9]\. |\d+岁：)', '\n', t)) for name,t in items]
     with fitz.open() as out:
         page = out.new_page(width=800,height=1131.6)
 
@@ -92,40 +102,56 @@ def render(product, people, doc):
                 x += width(run,size,bold)
 
         rect(0,0,800,1132,PAPER)
-        rect(0,0,800,202,INK)
-        for i in range(15):
-            page.draw_circle((740,212),85+11*i,color=(.13,.31,.36),width=1)
-        rect(0,202,800,300,PAPER)
-        page.draw_circle((702,72),26,fill=GOLD,color=None)
-        text(44,44,product+'    /    USD     ·     美元 : 人民币 ≈ 1:7',15,GOLD,True)
-        text(44,103,NAMES[product]+('   储蓄概览' if product=='TRST' else '   保障概览'),36,WHITE)
-        text(45,142,f"家庭方案   /   {len(people)} 人" if family else people[0]['label'],17,WHITE)
-        metrics = people[0]['metrics']
-        for j,(title,val) in enumerate(metrics):
-            x=44+j*242
-            rect(x,170,228,84,WHITE)
-            rect(x,170,228,3,accent)
-            text(x+15,198,('合计' if family else '')+title,14,MUTED)
+        rect(0,0,800,211,INK)
+        # 右侧日出与层叠山脊，留出左侧标题和投保条件。
+        for radius in (54,68,82):
+            page.draw_circle((655,85),radius,color=rgb('385364'),width=.6)
+        page.draw_circle((655,85),37,fill=GOLD,color=None)
+        for level,color in enumerate(('436876','2A5060','1A3C4D')):
+            ridge = [(x,135+level*23+19*math.sin(x/48+level*2)+6*math.cos(x/19))
+                     for x in range(440,801,4)]
+            page.draw_polyline([(400,210),*ridge,(800,210)],fill=rgb(color),color=None)
+        rect(44,36,25,2,GOLD)
+        text(81,42,product+'    /    USD',15,GOLD,True)
+        text(44,97,NAMES[product]+('   储蓄概览' if product=='TRST' else '   保障概览'),36,WHITE)
+        text(45,136,f"家庭方案   /   {len(people)} 人" if family else people[0]['label'],16,WHITE,limit=395)
+        rect(44,171,712,96,rgb('E2E6E3'))
+        rect(44,168,712,96,WHITE)
+        for j,(title,_) in enumerate(people[0]['metrics']):
+            x=44+j*238
+            if j:
+                rect(x,187,1,58,rgb('DEE6E5'))
+            text(x+20,197,('合计' if family else '')+title,14,MUTED)
             value = sum(p['metrics'][j][1] for p in people)
-            text(x+15,237,fmt(value),28,accent,True,198)
+            text(x+20,239,fmt(value),30,accent,True,198)
 
-        y=285
+        y=293
         if not family:
-            text(44,300,'不提取时的退保价值' if product=='TRST' else '各年龄身故或严重疾病保障',21)
-            text(667,300,'单位   美元',13,MUTED)
+            text(44,307,'不提取时的退保价值' if product=='TRST' else '各年龄身故或严重疾病保障',20)
+            text(684,306,'单位   美元',13,MUTED)
             points=people[0]['points']
             peak=max(1,max(v for a,v in points))
-            step = (265 if product=='TRST' and len(items)<=4 else 200)/len(points)
+            height=154 if product=='TRST' and len(items)<=4 else 97
+            baseline=370+height
+            step=712/len(points)
+            rect(44,baseline,712,1,rgb('CFDAD9'))
             for i,(age,value) in enumerate(points):
-                cy=323+step*(i+.5)
-                text(46,cy+5,f'{age} 岁',16)
-                rect(122,cy-7,430,12,rgb('E0E8E6'))
-                rect(122,cy-7,430*value/peak,12,accent if i<len(points)-1 else rgb('C88A34'))
-                text(576,cy+6,fmt(value),19,INK,True,173)
-            y=348+step*len(points)
+                x=44+step*(i+.5)
+                h=height*value/peak
+                color=accent if i==len(points)-1 else rgb('466878')
+                rect(x-27,baseline-h,54,h,color)
+                if h>4:
+                    rect(x-27,baseline-h,54,3,GOLD)
+                size=min(19,(step-8)/width(fmt(value),1,True))
+                text(x-width(fmt(value),size,True)/2,baseline-h-11,fmt(value),size,color,True)
+                label=f'{age} 岁'
+                text(x-width(label,15)/2,baseline+25,label,15,MUTED)
+            y=baseline+58
         text(44,y+10,'保单明细' if product=='TRST' else '保障与保费明细',20)
+        text(615,y+9,'美元 : 人民币  ≈  1:7',14,MUTED)
         y+=29
-        # 每行保留模板原文及换算金额。多人共用一张图时按实际文字量排版。
+        rect(44,y-2,712,2,accent)
+        # 保留保障明细及换算金额。多人共用一张图时按实际文字量排版。
         for size in range(18,5,-1):
             lines=[(name,wrap(t,size,558)) for name,t in items]
             gap = min(90 if product=='TRST' else 22,(1085-y-sum(len(ls)*size*1.36 for _,ls in lines))/len(lines))
@@ -135,9 +161,11 @@ def render(product, people, doc):
             raise ValueError("明细超过单页空间")
         for i,(name,ls) in enumerate(lines):
             h=len(ls)*size*1.36+gap
-            rect(44,y,712,h,WHITE if not i%2 else rgb('E8EFEE'))
+            rect(44,y,712,h,WHITE)
+            rect(44,y,124,h,rgb('EBEFEE'))
+            rect(44,y+h-0.7,712,.7,rgb('D7DFDE'))
             base=y+gap/2+size
-            text(56,base,name,min(size,15),accent,True,115)
+            text(56,base,name,min(size,15),accent,True,104)
             for j,line in enumerate(ls):
                 text(184,base+j*size*1.36,line,size,INK,False,558)
             y+=h

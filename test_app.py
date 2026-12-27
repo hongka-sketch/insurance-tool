@@ -26,6 +26,39 @@ class OverviewTests(unittest.TestCase):
         self.assertIsNone(estimates.savings(46,200000)[66])
         self.assertNotIn(56,estimates.savings(57,10000))
 
+    def test_health_ranges(self):
+        for product, amount, expected in [
+                ("CIP2", 80000, 2247.2), ("CIP2", 150000, 4213.5),
+                ("CIP2", 150001, None), ("CIP2", 200000, 5598),
+                ("CIM3", 90000, 4013.1), ("CIM3", 120000, 5338.8),
+                ("CIM3", 200001, None), ("CIM3", 79999, None)]:
+            self.assertEqual(estimates.health(product,40,"男",20,amount)[0], expected)
+        self.assertEqual(estimates.health("CIP2",34,"女",25,70000),
+                         (1531.6,[114442,158164,205459,369348]))
+        self.assertEqual(estimates.health("CIM3",45,"男",15,300000),
+                         (20358,[596904,895611,1256988,2470833]))
+        self.assertEqual(estimates.health("CIP2",38,"男",20,100000)[0],2642)
+        self.assertEqual(estimates.health("CIM3",32,"女",20,100000)[0],3706)
+        self.assertIsNone(estimates.health("CIM3",37,"女",15,120000)[0])
+        self.assertIsNone(estimates.health("CIP2",37,"女",20,120000)[0])
+
+    def test_health_holdout(self):
+        # 逐项隐藏原报价，确保按其他保额反算也能还原到美分。
+        count = 0
+        for product, limit in [("CIP2",150000), ("CIM3",200000)]:
+            rates = estimates.DATA[product]["rates"]
+            for key, rate in list(rates.items()):
+                age, term, sex, amount = key.split("-")
+                if term != "20" or not 80000 <= int(amount) <= limit:
+                    continue
+                with patch.dict(rates):
+                    del rates[key]
+                    fee,_ = estimates.health(product,int(age),sex,20,int(amount))
+                if fee is not None:
+                    self.assertEqual(fee, estimates.scale(int(amount),rate,1000,"0.01"))
+                    count += 1
+        self.assertGreaterEqual(count,21)
+
     def test_cashflows(self):
         self.assertEqual(estimates.level_draw(40,10000,61,90),11252)
         self.assertEqual(estimates.project(40,10000,[(61,90,11252)]),(59616,119182))
@@ -75,8 +108,14 @@ class OverviewTests(unittest.TestCase):
     def test_interface(self):
         app = AppTest.from_file(str(Path('app.py').resolve()), default_timeout=60).run()
         self.assertEqual(len(app.tabs),5)
+        app.number_input(key="CIP2amt").set_value(120000)
+        app.number_input(key="CIM3amt").set_value(90000).run()
+        self.assertTrue({"3,370.8","4,013.1"} <= {m.value for m in app.metric})
         for code in reports.NAMES:
-            app.button(key=code).click().run()
+            with patch.object(reports, "word", wraps=reports.word) as build:
+                app.button(key=code).click().run()
+                if code in ("CIP2","CIM3"):
+                    self.assertIsNone(build.call_args.args[4])
             self.assertFalse(app.exception or app.error)
             self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","A4 PNG"])
         app.button(key="start从家庭责任算缺口").click().run()

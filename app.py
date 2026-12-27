@@ -65,9 +65,10 @@ def show_savings(v, key, source, template='savings1.docx', stages=(), html=False
 def health(product):
     st.subheader(reports.NAMES[product])
     st.caption("美元 · 中国内地 · 标准新单 · 单人概览 · 年保费不含征费")
-    detail = ("20 年供、10 万至 20 万美元之间，部分年费按固定项推算。缴费期会影响演示金额。"
-              if product=='CIM3' else "年费只按已覆盖的保额查表，20 万美元附近可能有费率变化。保单转换不适用。")
-    st.warning(detail + " 保障金额按同龄、同缴费期比例估算，含非保证红利，可能与最新建议书不同。吸烟、未覆盖组合请手填。")
+    detail = ("20 年缴可试算 8 万至 20 万美元，超过 10 万的部分按分段费率计算。不同缴费期的红利不能套用。"
+              if product=='CIM3' else "20 年缴可按比例试算 8 万至 15 万美元。超过 15 万的折扣起点未确认，保单转换不适用。")
+    st.warning(detail + " 限已有同龄、同性别费率。其他年期或区间只查已有年费，吸烟不推算。"
+               "8 万至 10 万的对照样本较少。保障按同龄、同缴费期折算，含非保证红利，取整可能有尾差，实际金额可能更低。请按正式建议书核对。")
     left, mid, right = st.columns(3)
     age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=product+'age')
     sex = mid.selectbox("性别", ["男","女"], key=product+'sex')
@@ -81,9 +82,11 @@ def health(product):
         points = [None]*4
     prefix = f"{product}-{age}-{sex}-{term}-{amount}-{smoke}-{extra}"
     override = st.checkbox("按正式建议书修改金额", key=product+'manual')
-    manual = override or premium is None or None in points
-    if manual:
-        st.caption("空白表示没有可靠数据，请照正式建议书输入。已有数字可修改。")
+    if premium is not None and not override and None not in points:
+        exact = f"{age}-{term}-{sex}-{amount}" in estimates.DATA[product]["rates"]
+        st.caption("年保费取自相同条件的历史费率。" if exact else "年保费按相同年龄、性别的历史费率折算，非正式报价。")
+    if override or premium is None or None in points:
+        st.caption("空白表示没有可靠数据，请照正式建议书输入。已有数字可修改，手填金额不会自动核验。")
         premium = st.number_input("年保费（美元）", 0.01, 100000000.0, premium, key=prefix)
         points = [col.number_input(f"{a} 岁保障（美元）", 0, 10**12, value, key=prefix+str(a))
                   for col,a,value in zip(st.columns(4), estimates.AGES[1:], points)]
@@ -93,8 +96,7 @@ def health(product):
     st.metric("年保费（美元）", reports.fmt(premium))
     for col, a, value in zip(st.columns(4), estimates.AGES[1:], points):
         col.metric(f"{a} 岁演示", reports.fmt(value))
-    show_health(product, [(age,sex,smoke,term,amount,premium,points,extra)], product,
-                "含手填数据，请核对演示金额" if manual else "历史样本估算，非正式报价")
+    show_health(product, [(age,sex,smoke,term,amount,premium,points,extra)], product, None)
 
 
 def savings():

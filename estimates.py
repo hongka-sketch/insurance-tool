@@ -15,17 +15,25 @@ def scale(amount, rate, base, unit):
 def health(product, age, sex, term, amount, smoker=False):
     data = DATA[product]
     key = f"{age}-{term}"
-    rate = data["rates"].get(f"{key}-{sex}-{amount}")
+    rates = data["rates"]
+    prefix = f"{key}-{sex}-"
+    rate = rates.get(prefix + str(amount))
     premium = None
     if not smoker:
         if rate:
             premium = scale(amount, rate, 1000, '0.01')
-        elif product == 'CIM3' and term == 20 and 100000 <= amount <= 200000:
-            standard = data["rates"].get(f"{key}-{sex}-100000")
+        elif term == 20 and 80000 <= amount <= (150000 if product == 'CIP2' else 200000):
+            # 只用同龄、同性别的费率。CIM3 的 15 万档已含每千 0.2 美元折减。
+            standard = rates.get(prefix + "100000")
+            if standard is None and (anchor := rates.get(prefix + "150000")):
+                standard = Decimal(str(anchor)) + (Decimal("0.2") if product == "CIM3" else 0)
             if standard:
-                premium = 60 + scale(amount, Decimal(str(standard))-Decimal('0.6'), 1000, '0.01')
+                cost = Decimal(str(standard)) * amount
+                if product == "CIM3":
+                    cost -= Decimal("0.6") * max(0, amount - 100000)
+                premium = scale(1, cost, 1000, '0.01')
     factors = data["values"].get(key)
-    if not factors or smoker or not 80000 <= amount <= 200000:
+    if not factors or smoker or (not rate and not 80000 <= amount <= 200000):
         return premium, [None]*4
     return premium, [int(scale(amount, rate, 100000, '1')) for rate in factors]
 

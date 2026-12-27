@@ -93,7 +93,7 @@ def cash_lines(v):
             f"提取后退保价值    {v['s']} 岁 {fmt(v['g'])} 美元    /    101 岁 {fmt(v['h'])} 美元"]
 
 
-def illness(doc, v, people):
+def illness(doc, v, people, show_notice):
     for par in list(doc.paragraphs):
         if not par.text.strip():
             remove(par)
@@ -119,7 +119,7 @@ def illness(doc, v, people):
                 if "年纪的保额" in text:
                     text = "各年龄身故或严重疾病保障演示（含非保证红利）"
                 if "自然身故" in text or "免税传承" in text:
-                    text = CLAIM_NOTE
+                    text = CLAIM_NOTE if show_notice else ""
                 if "送50%" in text and len(people) == 1 and not people[0]['extra']:
                     text = "本方案未含额外保障"
                 elif "额外送" in text and len(people) == 1 and not people[0]['extra']:
@@ -142,24 +142,25 @@ def word(template, product, values, people, source, stages=()):
             for idx, person in enumerate(people):
                 part = Document(single) if idx else doc
                 fields = {k:values[k+(str(idx) if idx else '')] for k in "abcdefgh"}
-                illness(part, fields, [person])
+                illness(part, fields, [person], source is not None)
                 if idx:
                     doc.add_page_break()
                     doc._body._body.insert_element_before(part.tables[0]._tbl,'w:sectPr')
         else:
-            illness(doc, values, people)
+            illness(doc, values, people, source is not None)
     for rel_id, rel in list(doc.part.package.rels.items()):
         if rel.target_ref in ("docProps/custom.xml", "docProps/app.xml"):
             del doc.part.package.rels[rel_id]
-    notice = source + "。 " + NOTE + (" 人民币按 1:7 示意。" if product != "TRST" else "")
-    if doc.tables:
-        par = doc.add_paragraph()
-        doc.tables[0]._tbl.addprevious(par._p)
-    else:
-        par = doc.paragraphs[0].insert_paragraph_before()
-    run = par.add_run(notice)
-    run.font.size = Pt(9)
-    run.font.color.rgb = RGBColor.from_string("126962")
+    if source is not None:
+        notice = source + "。 " + NOTE + (" 人民币按 1:7 示意。" if product != "TRST" else "")
+        if doc.tables:
+            par = doc.add_paragraph()
+            doc.tables[0]._tbl.addprevious(par._p)
+        else:
+            par = doc.paragraphs[0].insert_paragraph_before()
+        run = par.add_run(notice)
+        run.font.size = Pt(9)
+        run.font.color.rgb = RGBColor.from_string("126962")
     for key in ('author', 'last_modified_by', 'comments', 'keywords', 'subject', 'title'):
         setattr(doc.core_properties, key, '')
     texts = [p.text for p in doc.paragraphs] + [c.text for t in doc.tables for c in t._cells]
