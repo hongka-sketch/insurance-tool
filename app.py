@@ -1,438 +1,197 @@
+from pathlib import Path
+
 import streamlit as st
-import os
-import re
-import camelot
-import fitz  # PyMuPDF
-import pdfplumber
-from docx import Document
-import pandas as pd
-import io
-import subprocess
-import streamlit.components.v1 as components
 
-# --- 移動端 App 化支持 (PWA) ---
-pwa_html = """
-<link rel="manifest" href="https://raw.githubusercontent.com/manus-agent/pwa-manifest/main/manifest.json">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="PDF工具">
-<link rel="apple-touch-icon" href="https://cdn-icons-png.flaticon.com/512/4726/4726010.png">
-<style>
-    .stButton>button { width: 100%; border-radius: 10px; height: 3em; background-color: #007AFF; color: white; font-weight: bold; }
-</style>
-"""
+import estimates
+import learning
+import reports
+from uploads import read_health, read_savings
 
-# --- 公共函數部分 ---
 
-def extract_values_from_filename(filename):
-    values = re.findall(r'\d+', filename)
-    if len(values) >= 3:
-        return values[:3]
-    return None
-
-def extract_table_value(pdf_path, page_num, row_num, col_num):
+def export(key, product, values, people, source, template, stages=(), html=False):
+    if not st.button("生成概览", key=key, type="primary"):
+        return
     try:
-        tables = camelot.read_pdf(pdf_path, pages=str(page_num), flavor='stream')
-        for table in tables:
-            df = table.df
-            try:
-                value = df.iat[int(row_num), int(col_num)].replace(',', '').replace(' ', '')
-                return value
-            except IndexError:
-                continue
+        doc = reports.word(template, product, values, people, source, stages)
     except Exception:
-        pass
-    return "N/A"
-
-def extract_row_values(pdf_path, page_num, keyword):
-    try:
-        tables = camelot.read_pdf(pdf_path, pages=str(page_num), flavor='stream')
-        for table in tables:
-            df = table.df
-            for i, row in df.iterrows():
-                if keyword in row.to_string():
-                    values = [val.replace(',', '') for val in re.findall(r"[\d,.]+", row.to_string())]
-                    return values
-    except Exception:
-        pass
-    return []
-
-def add_thousand_separator(value):
-    try:
-        value = float(value)
-        if value.is_integer():
-            formatted_value = "{:,.0f}".format(value)
-        else:
-            formatted_value = "{:,.1f}".format(value)
-        return formatted_value
-    except ValueError:
-        return value
-
-def evaluate_expression(expression, values):
-    for key, value in values.items():
-        expression = expression.replace(f"{{{key}}}", str(value))
-    try:
-        result = eval(expression, {"__builtins__": None}, {})
-        return add_thousand_separator(result)
-    except Exception:
-        return "N/A"
-
-def replace_and_evaluate_in_run(run, values):
-    full_text = run.text
-    for key, value in values.items():
-        placeholder = f"{{{key}}}"
-        full_text = full_text.replace(placeholder, str(value) if value is not None else "N/A")
-    expressions = re.findall(r'\{\{[^\}]+\}\}', full_text)
-    for expr in expressions:
-        expr_clean = expr.strip("{}")
-        result = evaluate_expression(expr_clean, values)
-        full_text = full_text.replace(expr, result)
-    run.text = full_text
-
-def replace_and_evaluate_in_paragraph(paragraph, values):
-    for run in paragraph.runs:
-        replace_and_evaluate_in_run(run, values)
-
-def process_word_template(template_path, values, merge_start_text=None, merge_end_text=None, extra_removals=None):
-    if not os.path.exists(template_path):
-        raise FileNotFoundError(f"找不到模板文件: {template_path}")
-    
-    doc = Document(template_path)
-    for paragraph in doc.paragraphs:
-        replace_and_evaluate_in_paragraph(paragraph, values)
-    for table in doc.tables:
-        for row in table.rows:
-            for cell in row.cells:
-                for paragraph in cell.paragraphs:
-                    replace_and_evaluate_in_paragraph(paragraph, values)
-    
-    if merge_start_text and merge_end_text:
-        merge_paragraphs_and_delete_between_v2(doc, merge_start_text, merge_end_text)
-    if extra_removals:
-        for start, end in extra_removals:
-            delete_specified_range(doc, start, end)
-            
-    bio = io.BytesIO()
-    doc.save(bio)
-    bio.seek(0)
-    return bio
-
-def merge_paragraphs_and_delete_between_v2(doc, start_text, end_text):
-    paragraphs = list(doc.paragraphs)
-    start_idx = -1
-    end_idx = -1
-    for i, p in enumerate(paragraphs):
-        if start_text in p.text:
-            start_idx = i
-        if end_text in p.text and start_idx != -1:
-            end_idx = i
-            break
-    
-    if start_idx != -1 and end_idx != -1:
-        start_para = paragraphs[start_idx]
-        end_para = paragraphs[end_idx]
-        for run in start_para.runs:
-            if start_text in run.text:
-                run.text = run.text.replace(start_text, "")
-        for run in end_para.runs:
-            if end_text in run.text:
-                run.text = run.text.replace(end_text, "")
-        for run in end_para.runs:
-            new_run = start_para.add_run(run.text)
-            new_run.bold = run.bold
-            new_run.italic = run.italic
-            new_run.font.name = run.font.name
-            new_run.font.size = run.font.size
-            new_run.font.color.rgb = run.font.color.rgb
-        for i in range(end_idx, start_idx, -1):
-            p = paragraphs[i]._element
-            p.getparent().remove(p)
-
-def delete_specified_range(doc, start_text, end_text):
-    paragraphs = list(doc.paragraphs)
-    start_idx = -1
-    end_idx = -1
-    for i, p in enumerate(paragraphs):
-        if start_text in p.text:
-            start_idx = i
-        if end_text in p.text and start_idx != -1:
-            end_idx = i
-            break
-    if start_idx != -1 and end_idx != -1:
-        for i in range(end_idx, start_idx - 1, -1):
-            p = paragraphs[i]._element
-            p.getparent().remove(p)
-
-def convert_docx_to_pdf(docx_bio):
-    with open("temp_output.docx", "wb") as f:
-        f.write(docx_bio.getbuffer())
-    subprocess.run(["libreoffice", "--headless", "--convert-to", "pdf", "temp_output.docx"], check=True)
-    with open("temp_output.pdf", "rb") as f:
-        pdf_data = f.read()
-    return pdf_data
-
-def process_html_template(template_path, values):
-    if not os.path.exists(template_path):
-        return None
-    with open(template_path, 'r', encoding='utf-8') as f:
-        html_content = f.read()
-    
-    # 1. 保留原有的 {key} 簡單替換邏輯
-    for key, value in values.items():
-        placeholder = f"{{{key}}}"
-        html_content = html_content.replace(placeholder, str(value) if value is not None else "N/A")
-    
-    # 2. 新增公式計算邏輯 {{...}}
-    expressions = re.findall(r'\{\{[^\}]+\}\}', html_content)
-    for expr in expressions:
-        expr_clean = expr.strip("{}")
-        # 複用代碼中已有的 evaluate_expression 函數
-        result = evaluate_expression(expr_clean, values)
-        html_content = html_content.replace(expr, result)
-        
-    return html_content
-
-# --- 提取邏輯 ---
-
-def find_page_by_keyword(pdf_path, keyword):
-    try:
-        with pdfplumber.open(pdf_path) as pdf:
-            for i, page in enumerate(pdf.pages):
-                text = page.extract_text()
-                if text and keyword in text:
-                    return i + 1
-    except Exception:
-        pass
-    return None
-
-def get_value_by_text_search(pdf_path, page_num, keyword):
-    try:
-        with pdfplumber.open(pdf_path) as pdf:
-            page = pdf.pages[page_num - 1]
-            text = page.extract_text()
-            if not text: return "N/A"
-            lines = text.split('\n')
-            for line in lines:
-                if keyword in line:
-                    matches = re.findall(r'[\d,]+', line)
-                    nums = [m.replace(',', '').strip() for m in matches if m.replace(',', '').strip().isdigit()]
-                    if nums: return nums[-1]
-    except Exception:
-        pass
-    return "N/A"
-
-def extract_values_from_filename_code1(filename):
-    values = re.findall(r'\d+', filename)
-    if len(values) >= 6:
-        return values[:6]
-    return None
-
-def extract_nop_from_filename(filename):
-    values = re.findall(r'\d+', filename)
-    if len(values) >= 11:
-        return values[5], values[7], values[10]
-    return None, None, None
-
-def extract_numeric_value_from_string(string):
-    numbers = re.findall(r'\d+', string)
-    return ''.join(numbers) if numbers else "N/A"
-
-def extract_surrender_summary(pdf_path, page_num):
-    """從倒數第七頁「補充說明摘要之概覽 - 現金提取」中提取三個值：
-    第一行「於X歲（翌年歲）時之退保價值總額」→ (歲數, 該行總額)，
-    第二行「於Y歲（翌年歲）時之退保價值總額」→ 該行總額。
-    返回 (歲數, 總額1, 總額2)，失敗返回 ("N/A", "N/A", "N/A")。"""
-    try:
-        with pdfplumber.open(pdf_path) as pdf:
-            text = pdf.pages[page_num - 1].extract_text() or ""
-            rows = []
-            for line in text.split('\n'):
-                if "退保價值總額" not in line:
-                    continue
-                m = re.search(r'於(\d+)歲', line)
-                nums = [n.replace(',', '') for n in re.findall(r'[\d,]+', line)
-                        if n.replace(',', '').isdigit()]
-                if m and nums:
-                    rows.append((m.group(1), nums[-1]))
-            if len(rows) >= 2:
-                return rows[0][0], rows[0][1], rows[1][1]
-    except Exception:
-        pass
-    return "N/A", "N/A", "N/A"
-
-def get_decimal_value_by_text_search(pdf_path, page_num, keyword):
-    """在指定頁中找含 keyword 的行，取該行最後一個數字（支持小數，如 1,533.13）。"""
-    try:
-        with pdfplumber.open(pdf_path) as pdf:
-            text = pdf.pages[page_num - 1].extract_text() or ""
-            for line in text.split('\n'):
-                if keyword in line:
-                    nums = re.findall(r'[\d,]+\.\d+|[\d,]+', line)
-                    nums = [n.replace(',', '') for n in nums]
-                    if nums:
-                        return nums[-1]
-    except Exception:
-        pass
-    return "N/A"
-
-# --- Streamlit 界面 ---
-
-st.set_page_config(page_title="PDF 計劃書工具", layout="centered")
-components.html(pwa_html, height=0)
-
-st.title("📄 PDF 計劃書工具")
-
-menu = ["儲蓄險", "儲蓄險添加", "一人重疾險", "二人重疾險", "三人重疾險", "四人重疾險"]
-choice = st.selectbox("選擇功能類型", menu)
-
-sub_choice = None
-if "重疾險" in choice:
-    sub_choice = st.radio("選擇產品類型", ["危疾單次保", "誠保一生"], horizontal=True)
-
-formats = ["Word (.docx)", "PDF (.pdf)"]
-if choice in ["儲蓄險", "儲蓄險添加"]:
-    formats.append("HTML 網頁")
-export_format = st.radio("選擇導出格式", formats, horizontal=True)
-
-with st.expander("📁 上傳 PDF 文件", expanded=True):
-    if choice in ["儲蓄險", "儲蓄險添加"]:
-        pdf_file = st.file_uploader("選擇連續提取 PDF", type=["pdf"])
-        new_pdf_file = st.file_uploader("選擇分階段提取 PDF (可選)", type=["pdf"])
-    else:
-        num_files = {"一人重疾險": 1, "二人重疾險": 2, "三人重疾險": 3, "四人重疾險": 4}[choice]
-        pdf_files = []
-        for idx in range(num_files):
-            pdf_files.append(st.file_uploader(f"選擇第 {idx+1} 個 PDF", type=["pdf"], key=f"pdf_{idx}"))
-
-template_map = {
-    "儲蓄險": "savings1.docx",
-    "儲蓄險添加": "savings2.docx",
-    "一人重疾險": {"危疾單次保": "one1.docx", "誠保一生": "one2.docx"},
-    "二人重疾險": {"危疾單次保": "two1.docx", "誠保一生": "two2.docx"},
-    "三人重疾險": {"危疾單次保": "three1.docx", "誠保一生": "three2.docx"},
-    "四人重疾險": {"危疾單次保": "four1.docx", "誠保一生": "four2.docx"}
-}
-
-if st.button("🚀 開始處理"):
-    with st.spinner("正在處理中..."):
+        st.error("模板与输入不匹配，请核对金额和年龄。未生成文件。")
+        return
+    with st.spinner("正在排版…"):
         try:
-            if "重疾險" in choice:
-                template_path = template_map[choice][sub_choice]
-            else:
-                template_path = template_map[choice]
-            
-            if not os.path.exists(template_path):
-                st.error(f"❌ 找不到模板文件: {template_path}。")
-                st.stop()
+            pdf = reports.pdf(doc)
+        except Exception:
+            pdf = None
+            st.error("PDF 转换失败，可先下载 Word，稍后重试。")
+    cols = st.columns(3)
+    for col, (title, data, ext) in zip(cols, [('Word 版', doc, 'docx'), ('PDF 版', pdf, 'pdf'),
+                                            ('美化版 PDF', None, 'pdf')]):
+        if title == '美化版 PDF' and pdf:
+            try:
+                data = reports.beautiful(product, people, source, pdf)
+            except Exception:
+                st.error("图表页生成失败，原版文件仍可下载。")
+        if data:
+            mime = 'application/pdf' if ext == 'pdf' else 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+            col.download_button(title, data, f"{product}概览-{title}.{ext}", mime,
+                                key=key+ext+title, on_click="ignore", use_container_width=True)
+    if html and 'f' in values and 'i' in values:
+        content = reports.expression(Path("pic.html").read_text(), values)
+        st.download_button("原有 HTML 版", content, "概览.html", "text/html", on_click="ignore")
 
-            if choice in ["儲蓄險", "儲蓄險添加"]:
-                if not pdf_file:
-                    st.error("請上傳 PDF 文件！")
-                else:
-                    with open("temp_pdf.pdf", "wb") as f:
-                        f.write(pdf_file.getbuffer())
-                    filename_values = extract_values_from_filename_code1(pdf_file.name)
-                    if not filename_values:
-                        st.error("PDF 文件名格式不正確。")
-                    else:
-                        target_page = find_page_by_keyword("temp_pdf.pdf", "退保價值之説明摘要") or 6
-                        doc_fitz = fitz.open("temp_pdf.pdf")
-                        page_num_g_h = len(doc_fitz) - 6
-                        s, g, h = extract_surrender_summary("temp_pdf.pdf", page_num_g_h)
-                        i = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 56")
-                        j = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 66")
-                        k = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 76")
-                        l = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 86")
-                        m = get_value_by_text_search("temp_pdf.pdf", target_page, "@ANB 96")
-                        pdf_values = {"g": g, "h": h, "i": i, "j": j, "k": k, "l": l, "m": m, "s": s}
-                        values = dict(zip("abcdef", filename_values))
-                        values.update(pdf_values)
-                        
-                        if export_format == "HTML 網頁":
-                            html_res = process_html_template("pic.html", values)
-                            if html_res:
-                                st.success("✅ HTML 生成完成！")
-                                st.download_button("📥 下載 HTML 文件", html_res, file_name="概览.html", mime="text/html")
-                            else:
-                                st.error("❌ 找不到 pic.html 模板文件。")
-                        else:
-                            merge_start, merge_end = None, None
-                            extra_removals = []
-                            if choice == "儲蓄險添加":
-                                extra_removals.append(("信守明天多元货币储蓄计划概要：", "信守明天多元货币储蓄计划概要："))
-                                extra_removals.append(("(保诚保险收益最高的储蓄产品，", "适合身体抱恙不能买寿险人士。"))
-                            
-                            if new_pdf_file:
-                                with open("temp_new_pdf.pdf", "wb") as f:
-                                    f.write(new_pdf_file.getbuffer())
-                                n, o, p = extract_nop_from_filename(new_pdf_file.name)
-                                new_doc_fitz = fitz.open("temp_new_pdf.pdf")
-                                p_q_r = len(new_doc_fitz) - 6
-                                s_new, q, r = extract_surrender_summary("temp_new_pdf.pdf", p_q_r)
-                                values.update({"n": n, "o": o, "p": p, "q": q, "r": r, "s": s_new})
-                            else:
-                                merge_start = "在人生的重要阶段提取："
-                                merge_end = "提取方式 3："
-                            
-                            output_docx = process_word_template(template_path, values, merge_start, merge_end, extra_removals)
-                            if "PDF" in export_format:
-                                pdf_data = convert_docx_to_pdf(output_docx)
-                                st.success("✅ PDF 生成完成！")
-                                st.download_button("📥 下載 PDF 文件", pdf_data, file_name="概览.pdf", mime="application/pdf")
-                            else:
-                                st.success("✅ Word 生成完成！")
-                                st.download_button("📥 下載 Word 文件", output_docx, file_name="概览.docx")
-                        
-            elif "重疾險" in choice:
-                if not all(pdf_files):
-                    st.error("請上傳所有 PDF 文件！")
-                else:
-                    all_values = {}
-                    suffixes = ["", "1", "2", "3"]
-                    for idx, pdf in enumerate(pdf_files):
-                        suffix = suffixes[idx]
-                        temp_name = f"temp_pdf_{idx}.pdf"
-                        with open(temp_name, "wb") as f:
-                            f.write(pdf.getbuffer())
-                        fn_vals = extract_values_from_filename(pdf.name)
-                        if fn_vals:
-                            all_values.update(dict(zip([f"a{suffix}", f"b{suffix}", f"c{suffix}"], fn_vals)))
-                        target_page_summary = find_page_by_keyword(temp_name, "説明摘要") or 6
-                        e = get_value_by_text_search(temp_name, target_page_summary, "@ANB 66")
-                        f = get_value_by_text_search(temp_name, target_page_summary, "@ANB 76")
-                        g = get_value_by_text_search(temp_name, target_page_summary, "@ANB 86")
-                        h = get_value_by_text_search(temp_name, target_page_summary, "@ANB 96")
-                        target_page_d = find_page_by_keyword(temp_name, "建議書摘要") or 5
-                        d = get_decimal_value_by_text_search(temp_name, target_page_d, "投保時每年總保費")
-                        all_values.update({f"d{suffix}": d, f"e{suffix}": e, f"f{suffix}": f, f"g{suffix}": g, f"h{suffix}": h})
-                    
-                    output_docx = process_word_template(template_path, all_values)
-                    if "PDF" in export_format:
-                        pdf_data = convert_docx_to_pdf(output_docx)
-                        st.success("✅ PDF 生成完成！")
-                        st.download_button("📥 下載 PDF 文件", pdf_data, file_name="概览.pdf", mime="application/pdf")
-                    else:
-                        st.success("✅ Word 生成完成！")
-                        st.download_button("📥 下載 Word 文件", output_docx, file_name="概览.docx")
 
-        except Exception as e:
-            st.error(f"❌ 發生錯誤: {str(e)}")
+def show_health(product, entries, key, source):
+    values, people = {}, []
+    for i, (age, sex, smoke, term, amount, premium, points, extra) in enumerate(entries):
+        suffix = str(i) if i else ""
+        values.update({k+suffix: val for k, val in zip("abcdefgh",
+                       [age, amount/10000 if amount%10000 else amount//10000, term, premium, *points])})
+        people.append(dict(label=f"{age} 岁  ·  {sex}  ·  {'吸烟' if smoke else '不吸烟'}  ·  {term} 年缴",
+                           term=term, extra=extra, metrics=[("初始保额", amount), ("每年保费", premium), ("累计保费", premium*term)],
+                           points=list(zip(estimates.AGES[1:], points)), heading="保障说明",
+                           notes=[f"前 10 个保单年度额外保障 {reports.fmt(amount/2)} 美元。" if extra else "未含额外保障。",
+                                  "不同理赔项目的适用条件和赔付次数请查阅条款。"]))
+    filename = ['one', 'two', 'three', 'four'][len(entries)-1] + ('1' if product=='CIP2' else '2')
+    export(key, product, values, people, source, filename+'.docx')
 
-st.markdown("---")
-st.warning("💡 重疾險自動生成之 PDF 不甚美觀，如不喜歡，可自行用生成之 Word 轉 PDF。")
-st.info("""
-### 📝 文件命名規則說明
 
-**一、文件命名格式舉例：**
-1. **儲蓄險：**
-   - **連續提取：** `4岁人士存20000美金存5年_19到85岁提取12000`
-   - **分階段提取：** `6岁人士存10000美金存5年_19到22岁提取8000_31岁提取20000_61到85岁提取31000`
-2. **單次保：**
-   - `1岁男孩 15万美金起始保额 基础单次保25年供`
-3. **加倍保：**
-   - `4岁男孩 10万美金起始保额 新加倍保20年供`
+def show_savings(v, key, source, template='savings1.docx', stages=(), html=False):
+    points = [(age, v[k]) for age, k in zip(estimates.AGES, 'ijklm') if age > v['a']]
+    person = dict(label=f"{v['a']} 岁  ·  {v['c']} 年缴  ·  美元保单",
+                  metrics=[('每年保费', v['b']), ('累计保费', v['b']*v['c']), (f"{points[-1][0]} 岁演示", points[-1][1])],
+                  points=points, heading="连续提取方案" if 'f' in v else "不提取方案",
+                  notes=reports.cash_lines(v) if 'f' in v else ["各年龄的退保金额包含非保证红利。", "提前退保可能低于累计缴费。"])
+    if stages and 'f' not in v:
+        person.update(heading="分阶段提取",notes=[stages[-1], "各阶段安排见附页。"])
+    export(key, 'TRST', v, [person], source, template, stages, html)
 
-**二、命名格式注意兩個關鍵：**
-1. 核心是**數字的順序**不要錯。
-2. **儲蓄險**的金額不以萬計，而**重疾險**則以萬計。
-""")
+
+def health(product):
+    st.subheader(reports.NAMES[product])
+    st.caption("美元 · 中国内地 · 标准新单 · 单人概览 · 年保费不含征费")
+    detail = ("20 年供、10 万至 20 万美元之间，部分年费按固定项推算。缴费期会影响演示金额。"
+              if product=='CIM3' else "年费只按已覆盖的保额查表，20 万美元附近可能有费率变化。保单转换不适用。")
+    st.warning(detail + " 保障金额按同龄、同缴费期比例估算，含非保证红利，可能与最新建议书不同。吸烟、未覆盖组合请手填。")
+    left, mid, right = st.columns(3)
+    age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=product+'age')
+    sex = mid.selectbox("性别", ["男","女"], key=product+'sex')
+    smoke = right.selectbox("吸烟状态", ["不吸烟","吸烟"], key=product+'smoke')=='吸烟'
+    left, right = st.columns(2)
+    term = left.selectbox("缴费年期", [10,15,20,25], index=2, key=product+'term')
+    amount = right.number_input("初始基本保额（美元）", 1, 100000000, 100000, key=product+'amt')
+    extra = st.checkbox("演示前 10 年附加 50% 保障（请按建议书核对）", key=product+'extra', value=True)
+    premium, points = estimates.health(product, age, sex, term, amount, smoke)
+    if age >= 56 and not extra:
+        points = [None]*4
+    prefix = f"{product}-{age}-{sex}-{term}-{amount}-{smoke}-{extra}"
+    override = st.checkbox("按正式建议书修改金额", key=product+'manual')
+    manual = override or premium is None or None in points
+    if manual:
+        st.caption("空白表示没有可靠数据，请照正式建议书输入。已有数字可修改。")
+        premium = st.number_input("年保费（美元）", 0.01, 100000000.0, premium, key=prefix)
+        points = [col.number_input(f"{a} 岁保障（美元）", 0, 10**12, value, key=prefix+str(a))
+                  for col,a,value in zip(st.columns(4), estimates.AGES[1:], points)]
+    if not premium or not all(points):
+        st.info("补全年保费及四个年龄的金额后可生成。")
+        return
+    st.metric("年保费（美元）", reports.fmt(premium))
+    for col, a, value in zip(st.columns(4), estimates.AGES[1:], points):
+        col.metric(f"{a} 岁演示", reports.fmt(value))
+    show_health(product, [(age,sex,smoke,term,amount,premium,points,extra)], product,
+                "含手填数据，请核对演示金额" if manual else "历史样本估算，非正式报价")
+
+
+def savings():
+    st.subheader("信守明天")
+    st.caption("美元 · 中国内地 · 5 年缴 · 普通年缴，不含预缴优惠")
+    st.warning("只估算不提取时的退保价值。年缴 5,000 至 100,000 美元内，部分年度可按历史系数计算。版本、红利和取整均会影响结果。提取后余额须手填，不计算最高可提取额。")
+    a,b = st.columns(2)
+    age = a.number_input("投保翌年岁（ANB）", 1, 64, 40)
+    annual = b.number_input("每年保费（美元）", 1, 10000000, 10000)
+    v = dict(a=age,b=annual,c=5)
+    base = estimates.savings(age,annual)
+    prefix = f"trst-{age}-{annual}-"
+    st.markdown("#### 不提取时的退保价值")
+    override = st.checkbox("按建议书修改退保价值")
+    for col, (target, value) in zip(st.columns(len(base)), base.items()):
+        if override or value is None:
+            value = col.number_input(f"{target} 岁（美元）",0,10**12,value,key=prefix+str(target))
+        else:
+            col.metric(f"{target} 岁", reports.fmt(value))
+        v['ijklm'[estimates.AGES.index(target)]] = value
+    stages = []
+    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], horizontal=True)
+    if mode == '连续提取':
+        st.caption("请按同一份正式提取演示填写，起止年龄均计入。")
+        x,y,z = st.columns(3)
+        start = x.number_input("起始年龄", age+1, 100, max(age+1,61))
+        end = y.number_input("结束年龄", start, 100, max(start,90))
+        cash = z.number_input("每年提取（美元）",1,10**9,None)
+        x,y = st.columns(2)
+        schedule = f"{prefix}{start}-{end}-{cash}"
+        v.update(d=start,e=end,f=cash,s=end,
+                 g=x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=schedule+'g'),
+                 h=y.number_input("101 岁退保价值",0,10**12,None,key=schedule+'h'))
+    if mode == '分阶段提取':
+        st.caption("按同一份建议书填写 2 至 3 个不重叠的阶段，单次提取填相同的起止年龄。")
+        periods = []
+        for i in range(st.radio("阶段数", [2,3],horizontal=True)):
+            x,y,z = st.columns(3)
+            start = x.number_input(f"阶段 {i+1} 开始年龄",age+1,100,None)
+            end = y.number_input(f"阶段 {i+1} 结束年龄",age+1,100,None)
+            cash = z.number_input(f"阶段 {i+1} 每年提取",1,10**9,None)
+            periods.append((start,end,cash))
+        if any(None in row for row in periods):
+            st.info("请填完各阶段的提取安排。")
+            return
+        if any(a>b or (i and a<=periods[i-1][1]) for i,(a,b,_) in enumerate(periods)):
+            st.error("请按时间顺序填写，阶段不能重叠。")
+            return
+        end = periods[-1][1]
+        x,y = st.columns(2)
+        g = x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=f"{prefix}{periods}g")
+        h = y.number_input("101 岁退保价值",0,10**12,None,key=f"{prefix}{periods}h")
+        if g is None or h is None:
+            st.info("请补全两个提取后余额。")
+            return
+        stages = reports.stage_lines(periods, end, g, h)
+    if None in v.values():
+        st.info("请根据建议书补全空白金额。")
+        return
+    source = "不提取金额为历史估算或手填" + ("，提取方案及余额为手填" if 'f' in v or stages else "")
+    show_savings(v,'TRST',source,stages=stages)
+
+
+def upload():
+    choice = st.selectbox("原模板", ["储蓄险","储蓄险添加","一人重疾险","二人重疾险","三人重疾险","四人重疾险"])
+    source = "由上传文件整理，请核对原件"
+    try:
+        if "储蓄" in choice:
+            st.caption("从正文读取金额和提取年度，无需按固定格式改名。")
+            file = st.file_uploader("主计划书 PDF",type="pdf")
+            extra = st.file_uploader("分阶段提取 PDF（可选）",type="pdf")
+            st.caption("第二份适用于同年龄、同缴费期和同年缴金额的另一套提取方案。")
+            if file:
+                v, stages = read_savings(file, extra)
+                show_savings(v,'upload',source,'savings2.docx' if '添加' in choice else 'savings1.docx',
+                             stages, html=True)
+        else:
+            product = st.radio("产品",['CIP2','CIM3'],format_func=reports.NAMES.get,horizontal=True)
+            files = [st.file_uploader(f"第 {i+1} 份计划书",type="pdf") for i in range("一二三四".index(choice[0])+1)]
+            if all(files):
+                show_health(product, [read_health(f,product) for f in files], 'upload',source)
+    except Exception:
+        st.error("未能核对产品、提取时段或关键金额。请检查是否为匹配的美元建议书，或改用手填。")
+
+
+st.set_page_config(page_title="保险计划书工具", layout="centered")
+st.title("保险计划书工具")
+tabs = st.tabs(["上传计划书", "TRST", "CIP2", "CIM3", "顾问学习"])
+with tabs[0]:
+    upload()
+with tabs[1]:
+    savings()
+for tab, code in zip(tabs[2:4], ("CIP2","CIM3")):
+    with tab:
+        health(code)
+with tabs[4]:
+    learning.show()
