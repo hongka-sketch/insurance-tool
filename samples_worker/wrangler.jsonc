@@ -1,0 +1,7 @@
+{
+  "name": "baoxianyi-samples",
+  "main": "index.js",
+  "compatibility_date": "2026-06-05",
+  "workers_dev": true,
+  "d1_databases": [{"binding": "DB", "database_name": "baoxianyi", "database_id": "48ed5cde-e14e-4233-be15-0d3dffb61e63"}]
+}

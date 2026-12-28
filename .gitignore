@@ -1,0 +1,5 @@
+.DS_Store
+.wrangler/
+.streamlit/secrets.toml
+.dev.vars*
+__pycache__/

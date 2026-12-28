@@ -6,10 +6,11 @@ import estimates
 import learning
 import reports
 import poster
+import samples
 from uploads import read_health, read_savings
 
 
-def export(key, product, values, people, source, template, stages=(), html=False):
+def export(key, product, values, people, source, template, stages=(), html=False, uploaded=()):
     if not st.button("生成概览", key=key, type="primary"):
         return
     try:
@@ -17,6 +18,8 @@ def export(key, product, values, people, source, template, stages=(), html=False
     except Exception:
         st.error("模板与输入不匹配，请核对金额和年龄。未生成文件。")
         return
+    if uploaded:
+        samples.save(uploaded, product)
     with st.spinner("正在排版…"):
         try:
             pdf = reports.pdf(doc)
@@ -41,7 +44,7 @@ def export(key, product, values, people, source, template, stages=(), html=False
         st.download_button("原有 HTML 版", content, "概览.html", "text/html", on_click="ignore")
 
 
-def show_health(product, entries, key, source):
+def show_health(product, entries, key, source, uploaded=()):
     values, people = {}, []
     for i, (age, sex, smoke, term, amount, premium, points, extra) in enumerate(entries):
         suffix = str(i) if i else ""
@@ -51,15 +54,15 @@ def show_health(product, entries, key, source):
                            term=term, extra=extra, metrics=[("初始保额", amount), ("每年保费", premium), ("累计保费", premium*term)],
                            points=list(zip(estimates.AGES[1:], points))))
     filename = ['one', 'two', 'three', 'four'][len(entries)-1] + ('1' if product=='CIP2' else '2')
-    export(key, product, values, people, source, filename+'.docx')
+    export(key, product, values, people, source, filename+'.docx', uploaded=uploaded)
 
 
-def show_savings(v, key, source, template='savings1.docx', stages=(), html=False):
+def show_savings(v, key, source, template='savings1.docx', stages=(), html=False, uploaded=()):
     points = [(age, v[k]) for age, k in zip(estimates.AGES, 'ijklm') if age > v['a'] and v[k] is not None]
     person = dict(label=f"{v['a']} 岁  ·  {v['c']} 年缴  ·  美元保单",
                   metrics=[('每年保费', v['b']), ('累计保费', v['b']*v['c']), (f"不提取 · {points[-1][0]} 岁", points[-1][1])],
                   points=points)
-    export(key, 'TRST', v, [person], source, template, stages, html)
+    export(key, 'TRST', v, [person], source, template, stages, html, uploaded)
 
 
 def health(product):
@@ -67,7 +70,7 @@ def health(product):
     st.caption("美元 · 中国内地 · 标准新单 · 单人概览 · 年保费不含征费")
     detail = ("20 年缴可试算 8 万至 20 万美元，超过 10 万的部分按分段费率计算。不同缴费期的红利不能套用。"
               if product=='CIM3' else "20 年缴可按比例试算 8 万至 15 万美元。超过 15 万的折扣起点未确认，保单转换不适用。")
-    st.warning(detail + " 限已有同龄、同性别费率。其他年期或区间只查已有年费，吸烟不推算。"
+    st.warning(detail + " 限已有同龄、同性别费率。其他年期或区间只查已有年费，吸烟者仅查完全一致的已验证历史样本，不作外推。"
                "8 万至 10 万的对照样本较少。保障按同龄、同缴费期折算，含非保证红利，取整可能有尾差，实际金额可能更低。请按正式建议书核对。")
     left, mid, right = st.columns(3)
     age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=product+'age')
@@ -77,13 +80,13 @@ def health(product):
     term = left.selectbox("缴费年期", [10,15,20,25], index=2, key=product+'term')
     amount = right.number_input("初始基本保额（美元）", 1, 100000000, 100000, key=product+'amt')
     extra = st.checkbox("演示前 10 年附加 50% 保障（请按建议书核对）", key=product+'extra', value=True)
-    premium, points = estimates.health(product, age, sex, term, amount, smoke)
-    if age >= 56 and not extra:
+    premium, points = estimates.health(product, age, sex, term, amount, smoke, extra)
+    if age >= 56 and not extra and not estimates.observed_health(product,age,sex,term,amount,smoke,extra):
         points = [None]*4
     prefix = f"{product}-{age}-{sex}-{term}-{amount}-{smoke}-{extra}"
     override = st.checkbox("按正式建议书修改金额", key=product+'manual')
     if premium is not None and not override and None not in points:
-        exact = f"{age}-{term}-{sex}-{amount}" in estimates.DATA[product]["rates"]
+        exact = estimates.observed_health(product,age,sex,term,amount,smoke,extra) is not None or f"{age}-{term}-{sex}-{amount}" in estimates.DATA[product]["rates"]
         st.caption("年保费取自相同条件的历史费率。" if exact else "年保费按相同年龄、性别的历史费率折算，非正式报价。")
     if override or premium is None or None in points:
         st.caption("空白表示没有可靠数据，请照正式建议书输入。已有数字可修改，手填金额不会自动核验。")
@@ -223,6 +226,7 @@ def savings():
 
 
 def upload():
+    st.warning("新产品推出后，请立即通知开发者更新计划书解析。生成概览时，仅将已核对的匿名计划书数值录入样本库，不保存原始PDF或身份资料。")
     choice = st.selectbox("原模板", ["储蓄险","储蓄险添加","一人重疾险","二人重疾险","三人重疾险","四人重疾险"])
     source = "由上传文件整理，请核对原件"
     try:
@@ -234,19 +238,19 @@ def upload():
             if file:
                 v, stages = read_savings(file, extra)
                 show_savings(v,'upload',source,'savings2.docx' if '添加' in choice else 'savings1.docx',
-                             stages, html=True)
+                             stages, html=True, uploaded=[file]+([extra] if extra else []))
         else:
             product = st.radio("产品",['CIP2','CIM3'],format_func=reports.NAMES.get,horizontal=True)
             files = [st.file_uploader(f"第 {i+1} 份计划书",type="pdf") for i in range("一二三四".index(choice[0])+1)]
             if all(files):
-                show_health(product, [read_health(f,product) for f in files], 'upload',source)
+                show_health(product, [read_health(f,product) for f in files], 'upload',source,uploaded=files)
     except Exception:
         st.error("未能核对产品、提取时段或关键金额。请检查是否为匹配的美元建议书，或改用手填。")
 
 
 st.set_page_config(page_title="保险计划书工具", layout="centered")
 st.title("保险计划书工具")
-tabs = st.tabs(["上传计划书", "TRST", "CIP2", "CIM3", "顾问学习"])
+tabs = st.tabs(["上传计划书", "储蓄险", "单次保", "多次保", "顾问学习"])
 with tabs[0]:
     upload()
 with tabs[1]:

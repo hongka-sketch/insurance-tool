@@ -26,6 +26,13 @@ class OverviewTests(unittest.TestCase):
         self.assertIsNone(estimates.savings(46,200000)[66])
         self.assertNotIn(56,estimates.savings(57,10000))
 
+    def test_health_observed_smoking(self):
+        self.assertEqual(estimates.health("CIP2",31,"男",20,100000,True), (2876.0,[168364,238015,308874,558606]))
+        self.assertEqual(estimates.health("CIM3",47,"男",20,150000,True),(11455.5,[253979,362004,516756,966092]))
+        self.assertEqual(estimates.health("CIP2",31,"女",20,100000,True),(None,[None]*4))
+        self.assertEqual(estimates.health("CIM3",47,"男",20,160000,True),(None,[None]*4))
+        self.assertEqual(estimates.health("CIP2",31,"男",20,100000,True,False),(None,[None]*4))
+
     def test_health_ranges(self):
         for product, amount, expected in [
                 ("CIP2", 80000, 2247.2), ("CIP2", 150000, 4213.5),

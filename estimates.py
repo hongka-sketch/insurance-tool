@@ -5,6 +5,11 @@ from pathlib import Path
 
 DATA = json.loads(Path(__file__).with_name("coefficients.json").read_text())
 AGES = (56, 66, 76, 86, 96)
+HEALTH_OBSERVATIONS = json.loads(Path(__file__).with_name("health_observations.json").read_text())
+
+def observed_health(product,age,sex,term,amount,smoker=False,extra=True):
+    key=f"{age}-{term}-{sex}-{amount}-{int(smoker)}-{int(extra)}"
+    return HEALTH_OBSERVATIONS.get(product,{}).get(key)
 
 
 def scale(amount, rate, base, unit):
@@ -12,7 +17,10 @@ def scale(amount, rate, base, unit):
         Decimal(unit), rounding=ROUND_HALF_UP))
 
 
-def health(product, age, sex, term, amount, smoker=False):
+def health(product, age, sex, term, amount, smoker=False, extra=True):
+    observed = observed_health(product,age,sex,term,amount,smoker,extra)
+    if observed is not None:
+        return observed[0], list(observed[1])
     data = DATA[product]
     key = f"{age}-{term}"
     rates = data["rates"]
