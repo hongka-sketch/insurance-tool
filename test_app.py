@@ -131,7 +131,7 @@ class OverviewTests(unittest.TestCase):
 
     def test_interface(self):
         app = AppTest.from_file(str(Path('app.py').resolve()), default_timeout=60).run()
-        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "顾问成长中心"])
+        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "保险企业家成长中心"])
         self.assertEqual(app.tabs[0].selectbox[0].options, app.tabs[1].selectbox[0].options)
         for code in ("TRST", "CIP2", "CIM3"):
             if code != "TRST":

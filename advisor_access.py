@@ -43,7 +43,7 @@ def show():
         result = api("/v1/session", token=current)
         if result.get("ok") is True:
             left, right = st.columns([4, 1])
-            left.caption("已激活 · 本设备可免登录90天")
+            left.caption("已激活 · 本设备可免登录365天")
             if right.button("退出", key="advisor_logout"):
                 answer = api("/v1/logout", token=current)
                 if not answer.get("ok"):
@@ -61,14 +61,14 @@ def show():
             return
         clear()
         st.rerun()
-    st.subheader("顾问成长中心")
+    st.subheader("保险企业家成长中心")
     st.caption("团队专属资料 · 新人入职、业务资源、产品与团队发展")
     if saved is None and not command:
         st.caption("正在恢复本设备的登录状态…")
     with st.form("advisor_activation", clear_on_submit=True):
         code = st.text_input("激活码", type="password", placeholder="请输入管理员提供的激活码")
         submitted = st.form_submit_button("进入成长中心", type="primary")
-    st.caption("激活后本设备90天内免登录，不限制设备数量。请妥善保管激活码。")
+    st.caption("激活后本设备365天内免登录，不限制设备数量。请妥善保管激活码。")
     if submitted:
         result = api("/v1/activate", {"code": code.strip().upper()})
         token = result.get("token", "")
@@ -77,4 +77,3 @@ def show():
             st.session_state["advisor_pending_cmd"] = "save"
             st.rerun()
         st.error("暂时无法连接，请稍后重试。" if result.get("unavailable") else "激活码无效或已被撤销，请联系管理员。")
-    st.link_button("管理员入口", URL + "/admin")

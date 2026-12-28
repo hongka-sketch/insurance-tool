@@ -20,7 +20,7 @@ class GuidanceTests(unittest.TestCase):
             self.assertFalse(app.exception)
         def pick(index, kind, label):
             return next(w for w in getattr(app.tabs[index], kind) if w.label == label)
-        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "顾问成长中心"])
+        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "保险企业家成长中心"])
         self.assertEqual(app.tabs[0].selectbox[0].options, app.tabs[1].selectbox[0].options)
         check(1)
         pick(1, "radio", "提取金额").set_value("指定每年金额").run()
@@ -109,6 +109,8 @@ class GuidanceTests(unittest.TestCase):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
         self.assertFalse(app.exception)
         self.assertTrue(any(x.label=="激活码" for x in app.tabs[2].text_input))
+        self.assertFalse(any("管理员入口" in x.label for x in app.get("link_button")))
+        self.assertTrue(any("365天" in c.value for c in app.tabs[2].caption))
         self.assertFalse(any("全库搜索" in x.label for x in app.tabs[2].text_input))
         fake="a"*64
         with patch.object(advisor_access, "store", return_value=fake), patch.object(advisor_access, "api", return_value={"ok":True}) as verify:

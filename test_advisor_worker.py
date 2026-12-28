@@ -52,7 +52,7 @@ class WorkerTest(unittest.TestCase):
             status,_,res=c("/v1/activate",{"code":code});self.assertEqual(status,200);return json.loads(res)
         a,b=activate(),activate()
         self.assertNotEqual(a["token"],b["token"])
-        self.assertAlmostEqual(a["expires"]-time.time(),90*86400,delta=5)
+        self.assertAlmostEqual(a["expires"]-time.time(),365*86400,delta=5)
         self.assertEqual(c("/v1/session",{},token=a["token"])[0],200)
         self.assertEqual(c("/v1/session",{},token=b["token"])[0],200)
         self.assertEqual(c("/v1/logout",{},token=a["token"])[0],200)

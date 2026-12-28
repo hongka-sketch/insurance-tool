@@ -257,7 +257,7 @@ CHECKLISTS = [
 
 
 def show():
-    st.subheader("顾问成长中心")
+    st.subheader("保险企业家成长中心")
     st.caption("从新人到独立顾问，再到团队带教：查公司资源、产品、实务沟通和办理路径。内容今后会逐步完善。")
     query = st.text_input("全库搜索", placeholder="例如：会议室怎么预约、公司信、晋升、分红、直付", key="advisor_search")
     if query.strip():

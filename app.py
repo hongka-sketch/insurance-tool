@@ -334,19 +334,31 @@ def upload():
 
 
 st.set_page_config(page_title="保险计划书工具", layout="centered")
-st.title("保险计划书工具")
-tabs = st.tabs(["上传计划书", "免上传计划书", "顾问成长中心"])
-with tabs[0]:
-    upload()
-with tabs[1]:
-    st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 A4 图片；未覆盖金额可按正式建议书手填。")
-    choice = st.selectbox("原模板", TEMPLATE_CHOICES, key="estimate_type",
-                         help="与上传计划书的模板选择一致。储蓄险支持不提取及连续、分阶段提取；重疾险支持一至四人，每人独立填写。")
-    if "储蓄" in choice:
-        savings(prefer_staged="添加" in choice)
-    else:
-        product = st.radio("产品", ["CIP2","CIM3"], format_func=UI_PRODUCT_NAMES.get, horizontal=True,
-                           key="estimate_health_product", help="按计划书上的保障类型选择单次保或多次保。不同类型适用不同试算条件，不能混用。")
-        health(product, "一二三四".index(choice[0])+1)
-with tabs[2]:
-    advisor_access.show()
+
+def main_page():
+    st.title("保险计划书工具")
+    tabs = st.tabs(["上传计划书", "免上传计划书", "保险企业家成长中心"])
+    with tabs[0]:
+        upload()
+    with tabs[1]:
+        st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 A4 图片；未覆盖金额可按正式建议书手填。")
+        choice = st.selectbox("原模板", TEMPLATE_CHOICES, key="estimate_type",
+                             help="与上传计划书的模板选择一致。储蓄险支持不提取及连续、分阶段提取；重疾险支持一至四人，每人独立填写。")
+        if "储蓄" in choice:
+            savings(prefer_staged="添加" in choice)
+        else:
+            product = st.radio("产品", ["CIP2","CIM3"], format_func=UI_PRODUCT_NAMES.get, horizontal=True,
+                               key="estimate_health_product", help="按计划书上的保障类型选择单次保或多次保。不同类型适用不同试算条件，不能混用。")
+            health(product, "一二三四".index(choice[0])+1)
+    with tabs[2]:
+        advisor_access.show()
+
+def private_admin_page():
+    st.title("保险企业家成长中心 · 管理")
+    st.caption("仅限管理员。实际登录与激活码管理均由独立后台处理。")
+    st.link_button("进入后台登录", advisor_access.URL + "/admin", type="primary")
+
+st.navigation([
+    st.Page(main_page, title="保险计划书工具", default=True),
+    st.Page(private_admin_page, title="保险企业家成长中心 · 管理", url_path="admin", visibility="hidden"),
+], position="hidden").run()
