@@ -28,7 +28,7 @@ def export(key, product, values, people, source, template, stages=(), html=False
             st.error("PDF 转换失败，可先下载 Word，稍后重试。")
     cols = st.columns(3)
     for col, (title, data, ext) in zip(cols, [('Word 版', doc, 'docx'), ('PDF 版', pdf, 'pdf'),
-                                            ('A4 PNG', None, 'png')]):
+                                            ('PNG 长图', None, 'png')]):
         if ext == 'png':
             try:
                 data = poster.render(product, people, doc)
@@ -341,7 +341,7 @@ def main_page():
     with tabs[0]:
         upload()
     with tabs[1]:
-        st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 A4 图片；未覆盖金额可按正式建议书手填。")
+        st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 PNG 长图；未覆盖金额可按正式建议书手填。")
         choice = st.selectbox("原模板", TEMPLATE_CHOICES, key="estimate_type",
                              help="与上传计划书的模板选择一致。储蓄险支持不提取及连续、分阶段提取；重疾险支持一至四人，每人独立填写。")
         if "储蓄" in choice:

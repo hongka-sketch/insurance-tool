@@ -252,7 +252,7 @@ def cover_details(covers, product):
     return detail
 
 
-def render(product, people, doc):
+def _render_modern(product, people, doc):
     accent = rgb(THEMES[product])
     content = Document(io.BytesIO(doc))
     items=ledger(content,product)
@@ -561,3 +561,297 @@ def _all_savings_cards(items,paid):
         else:raise ValueError('未知原概览字段')
     if periods or not cards:raise ValueError('分阶段领取信息不完整')
     return cards,missing
+
+
+def _legacy_policy_groups(document):
+    """Only the literal filled Word is authoritative, including its precision."""
+    for table in document.tables:
+        rr=[]
+        for row in table.rows:
+            cells=[];last=None
+            for c in row.cells:
+                if c._tc is not last:cells.append(c.text.strip());last=c._tc
+            if cells:rr.append(cells)
+        yield rr
+
+
+def _legacy_amounts(text):
+    # Retain spelling, denomination and decimals (e.g. 1.0, 万美金, 元人民币/月).
+    return [m[0] for m in re.finditer(rf'{NUM}\s*(?:万)?(?:美金|美元|人民币|元人民币)(?:/年|/月)?',text)]
+
+
+def _legacy_health(document):
+    members=[];family=[]
+    for rows_ in _legacy_policy_groups(document):
+        def values(match):
+            return next((r[1:] for r in rows_ if match(r[0].replace('\n',''))),[])
+        names=values(lambda s:s in ('受保人','家庭成员'))
+        def at(v,i):return v[min(i,len(v)-1)] if v else ''
+        plan=values(lambda s:s.startswith('计划'))
+        base=values(lambda s:s in ('起始保额','初始保额')) or plan
+        period=values(lambda s:s=='供款期')
+        premium=values(lambda s:'每年' in s and not s.startswith('全家'))
+        cumulative=values(lambda s:bool(re.match(r'\d+年',s)) and ('总保费' in s or '总储蓄' in s))
+        projection=values(lambda s:'年纪的保额' in s or s.startswith('各年龄'))
+        combined=values(lambda s:s.startswith('全家') and '保费' in s)
+        family.extend(x for x in combined if x not in family)
+        for i,name in enumerate(names):
+            label=tidy(name).replace('不吸烟','').replace('吸烟','')
+            raw=at(projection,i)
+            matches=list(re.finditer(rf'(\d+)岁\s*[：:]\s*({NUM})\s*(?:美金|美元)\s*[（(]\s*({NUM})\s*万人民币[）)]',raw))
+            if not matches:raise ValueError('原概览缺少年龄保障金额')
+            points=[(m[1],m[2],m[3]) for m in matches]
+            bonus=tidy(raw[:matches[0].start()]);
+            members.append(dict(label=label,term=tidy(at(period,i)),base=_legacy_amounts(at(base,i)),
+                                premium=_legacy_amounts(at(premium,i)),cumulative=_legacy_amounts(at(cumulative,i)),
+                                bonus=bonus,points=points))
+    if not members:raise ValueError('原概览受保人信息缺失')
+    return members,family
+
+
+def _legacy_savings(document):
+    pp=[p.text.strip() for p in document.paragraphs if p.text.strip()]
+    pay=next((p for p in pp if re.match(r'年存',p) and '保费储蓄共为' in p),'')
+    amounts=_legacy_amounts(pay)
+    chart=[];withdraw=[];residual=[];scenario=''
+    for p in pp:
+        if p.startswith('提取方式'):
+            scenario='' if '不提取' in p else p
+        m=re.match(rf'(?:到(?:自己)?|或)(\d+)岁，可一次性提取({NUM})\s*(?:美金|美元)\s*[（(]({NUM})万人民币[，,]总保费的({NUM})倍',p)
+        if m:
+            chart.append(m.groups());continue
+        if re.match(r'^阶段\d+[，,]',p) or re.match(r'^\d+岁到\d+岁，每年提取',p) or p.startswith('——以上'):
+            withdraw.append((scenario,p,False))
+        elif re.match(r'若是\d+岁期满',p) or p.startswith('若更长寿，到101岁期满'):
+            residual.append(p);withdraw.append((scenario,p,True))
+    # Allow a missing projection in original templates rather than inventing it.
+    return pay,amounts,chart,withdraw,residual
+
+
+def _legacy_sections(document,product):
+    """Keep each source paragraph/cell order and grouping. Identical repeated
+    merged cells are shown once, but distinct people/conditions remain distinct.
+    """
+    groups=[]
+    if product=='TRST':
+        title='原模板产品说明';entries=[]
+        def flush():
+            if entries:groups.append((title,entries.copy()));entries.clear()
+        for p in document.paragraphs:
+            t=p.text.strip()
+            if not t or set(t)=={'—'}:continue
+            if t.startswith(('总保费储蓄：','提取方式','资产传承给孩子','备注：','产品说明：')):
+                flush();title=t
+            else:entries.append(('',t))
+        flush()
+    else:
+        # Merge same semantic source section across separate single-person tables.
+        # The distinct source labels are retained as member context.
+        collected={};person_offset=0
+        for rr in _legacy_policy_groups(document):
+            names=next((r[1:] for r in rr if r[0] in ('受保人','家庭成员')),[])
+            for row in rr:
+                title=tidy(row[0])
+                if '优惠' in title:title='历史活动 · '+title+'（原模板历史活动，非当前优惠）'
+                if '保险配置' in title:title='原模板比较说明 · '+title
+                entries=collected.setdefault(title,[])
+                for i,cell in enumerate(row[1:]):
+                    cell=cell.strip()
+                    # Member amounts and conditions are already visible on the
+                    # summary card. Do not duplicate the exact same whole row.
+                    if title in ('受保人','家庭成员','供款期','初始保额','起始保额') or ('保费' in title and ('每年' in title or '总' in title or '全家' in title)):
+                        continue
+                    # The chart and the bonus card show the exact literal values.
+                    # Keep the original trailing death/age comparison notes only.
+                    if '年纪的保额' in title or title.startswith('各年龄'):
+                        points=list(re.finditer(rf'\d+岁\s*[：:]\s*{NUM}\s*(?:美金|美元)\s*[（(]\s*{NUM}\s*万人民币[）)]',cell))
+                        if points:cell=cell[points[-1].end():].strip()
+                    if not cell:continue
+                    label=('第'+str(person_offset+i+1)+'人') if len(row)>2 or len(list(document.tables))>1 else ''
+                    same=next((e for e in entries if tidy(e[1])==tidy(cell)),None)
+                    if same:
+                        if label and label not in same[0].split(' / '):same[0]+=(' / ' if same[0] else '')+label
+                    else:entries.append([label,cell])
+            person_offset+=len(names)
+        groups=[(title,entries) for title,entries in collected.items() if entries]
+    return groups
+
+
+def _split_source(text):
+    # Source may contain numbered clauses without actual line breaks. Keep the
+    # ordinal and full verbatim clause; never cut decimal amounts at the dot.
+    text=re.sub(r'(?<![\d.])(?=[1-9]\.\s*(?=[\u4e00-\u9fff]))','\n',text)
+    return [line.strip() for line in text.splitlines() if line.strip()]
+
+
+def render_original(product, people, document):
+    """One premium long-form PNG. Main charts and every original literal number
+    come exclusively from the populated Word, not raw calculator values.
+    """
+    accent=rgb(THEMES[product]);groups=_legacy_sections(document,product)
+    # Create a tall page then crop to actual content. At 300dpi the width remains
+    # exactly 2480 pixels; unlike squeezing A4, every card stays readable.
+    with fitz.open() as out:
+        page=out.new_page(width=800,height=16000)
+        for face,font in FONTS.items():page.insert_font(fontname=face,fontbuffer=font.buffer)
+        def rect(x,y,w,h,color):
+            if w>0 and h>0:page.draw_rect((x,y,x+w,y+h),color=None,fill=color)
+        def text(x,y,t,size=15,color=NAVY,face='Body',limit=728,align='left'):
+            t=str(t);size=min(size,size*limit/max(1,width(t,size,face)))
+            if not all(FONTS[face].has_glyph(ord(c)) for c in t):face='china-s';size=min(size,limit/max(1,len(t)))
+            length=width(t,size,face) if face in FONTS else size*len(t)
+            if align=='center':x-=length/2
+            elif align=='right':x-=length
+            page.insert_text((x,y),t,fontname=face,fontsize=size,color=color)
+        def block(x,y,t,size=15,color=MUTED,face='Body',limit=680,step=None):
+            step=step or size*1.45
+            for line in wrap(t,size,limit):text(x,y,line,size,color,face,limit);y+=step
+            return y
+        def section(y,title,sub=''):
+            rect(36,y-17,4,24,BRONZE);text(48,y+2,title,20,NAVY,'Strong',limit=680 if not sub else 470)
+            if sub:text(764,y,sub,13,MUTED,'Body',limit=270,align='right')
+        def tile(x,y,w,label,big,small=''):
+            rect(x,y,w,104,WHITE);rect(x,y,w,3,accent)
+            text(x+14,y+25,label,14,MUTED,'Strong',limit=w-28)
+            text(x+14,y+62,big,28,NAVY,'Title',limit=w-28)
+            if small:text(x+14,y+86,small,13,MUTED,'Body',limit=w-28)
+        def pair(a):return (a[0] if a else '', ' / '.join(a[1:]))
+        rect(0,0,800,16000,BG);rect(0,0,800,151,NAVY)
+        for i in range(7):page.draw_line((660+i*14,0),(760+i*14,150),color=rgb('2C4558'),width=.8)
+        rect(36,29,29,2,BRONZE);text(77,35,'保险计划概览  /  USD',13,GOLD,'Strong')
+        text(36,88,{'TRST':'储蓄险','CIP2':'单次保','CIM3':'多次保'}[product]+' 计划书',36,WHITE,'Title')
+        if product=='TRST':
+            pay,amounts,chart,withdraw,residual=_legacy_savings(document)
+            heading=next((p.text.strip() for p in document.paragraphs if re.search(r'\d+岁人士',p.text)),'')
+            text(38,119,heading,16,WHITE,limit=710)
+            section(185,'缴费计划','原概览金额')
+            a,ar=pair(amounts[:2]);b,br=pair(amounts[2:])
+            tile(36,205,355,'每年保费',a,ar);tile(409,205,355,'累计保费',b,br)
+            text(46,326,pay,14,MUTED,limit=708)
+            y=366
+            if chart:
+                section(y,'不提取时的退保价值','美元 / 人民币 / 总保费倍数');y+=20
+                rect(36,y,728,270,WHITE);base_y=y+198;hmax=145;peak=max(1,max(number_value(v) for _,v,_,_ in chart));step=728/len(chart)
+                for i in range(1,4):page.draw_line((49,base_y-hmax*i/4),(751,base_y-hmax*i/4),color=LINE,width=.6,dashes='[2 3]')
+                page.draw_line((49,base_y),(751,base_y),color=LINE,width=.8)
+                for i,(age,v,rmb,multiple) in enumerate(chart):
+                    x=36+(i+.5)*step;h=hmax*number_value(v)/peak
+                    rect(x-29,base_y-h,58,h,BRONZE if i==len(chart)-1 else accent)
+                    text(x,base_y-h-10,v,18,NAVY,'Strong',limit=step-12,align='center')
+                    text(x,base_y+20,age+' 岁',15,NAVY,'Strong',align='center')
+                    text(x,base_y+39,rmb+'万人民币',12,MUTED,limit=step-12,align='center')
+                    text(x,base_y+58,'总保费 '+multiple+' 倍',12,MUTED,limit=step-12,align='center')
+                y+=310
+            if withdraw or residual:
+                section(y,'领取与余额','原概览各方案独立');y+=22
+                current=None
+                for scenario,t,is_residual in withdraw:
+                    if scenario!=current:
+                        current=scenario
+                        text(43,y+20,scenario,15,accent,'Strong',limit=710);y+=32
+                    h=32+len(wrap(t,14,696))*21
+                    rect(36,y,728,h-4,WHITE)
+                    rect(36,y,4,h-4,BRONZE if is_residual else accent)
+                    m=_legacy_amounts(t)
+                    if m:text(50,y+20,m[0],17,accent,'Strong',limit=260)
+                    block(50,y+42,t,14,NAVY,limit=700,step=18)
+                    y+=h
+        else:
+            records,family=_legacy_health(document);n=len(records)
+            text(38,119,records[0]['label'] if n==1 else f'家庭方案 · {n} 位受保人',16,WHITE,limit=710)
+            y=185
+            if n==1:
+                section(y,'投保与缴费','原概览金额');y+=20
+                for i,(label,key) in enumerate((('初始保额','base'),('每年保费','premium'),('累计保费','cumulative'))):
+                    a,b=pair(records[0][key]);tile(36+i*246,y,236,label,a,b)
+                y+=142
+            else:
+                if family:
+                    section(y,'家庭缴费总览');y+=20
+                    a,b=pair(_legacy_amounts(family[0]));tile(36,y,728,'原概览全家保费',a,b);y+=140
+                section(y,'逐人缴费与保额','不同受保人独立列示');y+=20
+            cw=728/n
+            for i,r in enumerate(records):
+                x=36+i*cw;rect(x,y,cw-4,185 if n>1 else 50,WHITE);text(x+12,y+22,r['label'],15,accent,'Strong',limit=cw-20)
+                text(x+12,y+43,'供款期 '+r['term'],13,MUTED,limit=cw-20)
+                if n>1:
+                    for j,(label,key) in enumerate((('初始保额','base'),('每年保费','premium'),('累计保费','cumulative'))):
+                        a,b=pair(r[key]);text(x+12,y+64+j*41,label,11,MUTED,limit=cw-20)
+                        text(x+12,y+78+j*41,a,15,NAVY,'Strong',limit=cw-20)
+                        if b:text(x+12,y+92+j*41,b,11,MUTED,limit=cw-20)
+            y+=216 if n>1 else 80
+            if any(r['bonus'] for r in records):
+                section(y,'前期额外保障','按原概览列示');y+=20
+                for i,r in enumerate(records):
+                    if not r['bonus']:continue
+                    h=36+len(wrap(r['bonus'],15,698))*21;rect(36,y,728,h-4,TINT)
+                    text(49,y+22,r['label'],14,accent,'Strong');block(49,y+45,r['bonus'],15,NAVY,limit=698,step=20);y+=h
+                y+=20
+            section(y,'各年龄保障演示','原概览金额 · 美元');y+=20
+            # Use one scale for every person/age. No sums or extrapolated points.
+            peak=max(1,max(number_value(v) for r in records for _,v,_ in r['points']));rh=53
+            ages=list(dict.fromkeys(age for r in records for age,_,_ in r['points']));lab=96;cw=(728-lab)/n
+            rect(36,y,728,35+len(ages)*rh,WHITE)
+            for i,r in enumerate(records):text(36+lab+(i+.5)*cw,y+25,r['label'],13,accent,'Strong',limit=cw-12,align='center')
+            for i,age in enumerate(ages):
+                yy=y+35+i*rh;text(49,yy+25,age+' 岁',16,NAVY,'Strong');rect(44,yy,711,.6,LINE)
+                for j,r in enumerate(records):
+                    found=next(((v,rmb) for a,v,rmb in r['points'] if a==age),None)
+                    if not found:continue
+                    v,rmb=found;x=36+lab+j*cw+7
+                    text(x,yy+18,v,17,NAVY,'Strong',limit=cw-14)
+                    text(x,yy+34,rmb+'万人民币',11,MUTED,limit=cw-14)
+                    rect(x,yy+40,cw-14,5,TINT);rect(x,yy+40,(cw-14)*number_value(v)/peak,5,accent)
+            y+=len(ages)*rh+65
+        # The source appendix keeps the original complete figures even when the
+        # first-page summary has no place for historical or illustrative examples.
+        rect(0,y,800,59,NAVY);text(36,y+25,'原概览完整资料',24,WHITE,'Title')
+        text(38,y+45,'原模板内容按主题分卡 · 金额和文字照录',12,GOLD,'Strong');y+=85
+        for title,entries in groups:
+            # Put each original numbered clause in its own visual card. Identical
+            # family cells are grouped, but their labels preserve association.
+            section(y,title);y+=21
+            # Heading is itself original content, including numerals/dates.
+            if width(title,20,'Strong')>680:
+                y=block(40,y+5,title,14,MUTED,limit=720)+7
+            cards=[]
+            for label,raw in entries:
+                for i,part in enumerate(_split_source(raw)):
+                    cards.append((label,part))
+            # Pair short cards; long text spans the full width for readability.
+            i=0
+            while i<len(cards):
+                card=cards[i]; next_card=cards[i+1] if i+1<len(cards) else None
+                short=len(card[1])<=100
+                paired=short and next_card and len(next_card[1])<=100
+                selected=[card,next_card] if paired else [card]
+                cw=(728-10*(len(selected)-1))/len(selected); heights=[]
+                for label,t in selected:
+                    amounts=_legacy_amounts(t)
+                    ls=wrap(t,14,cw-28)
+                    heights.append(20+len(ls)*20+(21 if label else 0)+(24 if amounts else 0))
+                h=max(heights)
+                for j,(label,t) in enumerate(selected):
+                    x=36+j*(cw+10);rect(x,y,cw,h,WHITE);rect(x,y,3,h,accent)
+                    ty=y+20
+                    if label:text(x+13,ty,label,12,MUTED,'Strong',limit=cw-26);ty+=21
+                    am=_legacy_amounts(t)
+                    if am:text(x+13,ty,am[0],17,accent,'Strong',limit=cw-26);ty+=24
+                    block(x+13,ty,t,14,NAVY,limit=cw-26,step=20)
+                y+=h+8;i+=len(selected)
+            y+=20
+        y=max(y,1090);rect(0,y,800,35,NAVY);text(36,y+23,'保险计划概览 · 原模板资料',13,GOLD,'Strong')
+        crop=fitz.Rect(0,0,800,y+35)
+        if crop.height>16000:raise ValueError('原概览内容超出图片可读范围')
+        page.set_cropbox(crop)
+        original='\n'.join([p.text for p in document.paragraphs]+[c.text for table in document.tables for c in table._cells])
+        missing=set(re.findall(NUM,original))-set(re.findall(NUM,page.get_text()))
+        if missing:raise ValueError('图片缺少原概览数值: '+','.join(sorted(missing)))
+        # Keep 300 DPI and original A4 width; extend height rather than shrink.
+        pix=page.get_pixmap(matrix=fitz.Matrix(3.1,3.1));pix.set_dpi(300,300)
+        return pix.tobytes('png')
+
+
+def render(product, people, doc):
+    document=Document(io.BytesIO(doc))
+    return render_original(product,people,document)

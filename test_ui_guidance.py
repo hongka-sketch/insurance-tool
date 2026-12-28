@@ -86,7 +86,7 @@ class GuidanceTests(unittest.TestCase):
                     self.assertEqual(build.call_args.args[0], template+("1" if code=="CIP2" else "2")+".docx")
                     self.assertEqual(len(build.call_args.args[3]),count)
                     save.assert_not_called()
-                    self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","A4 PNG"])
+                    self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","PNG 长图"])
 
     def test_adviser_reference(self):
         self.assertGreaterEqual(sum(map(len, KNOWLEDGE.values())),50)

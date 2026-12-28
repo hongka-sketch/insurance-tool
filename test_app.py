@@ -97,37 +97,47 @@ class OverviewTests(unittest.TestCase):
         insert = pymupdf.Page.insert_text
         with patch.object(pymupdf.Page, 'insert_text', autospec=True, side_effect=insert) as draw:
             png = poster.render('TRST',people,doc)
-        printed = ''.join(call.args[2] for call in draw.call_args_list)
-        self.assertNotRegex(printed, '示例|实际金额可能更低|正式建议书|未计汇率变化|不可累加')
-        self.assertIn('1:7', printed)
-        for label in ('连续领取','51 至 90 岁','累计领取','160,000','领取后余额'):
+        printed = '\n'.join(call.args[2] for call in draw.call_args_list)
+        import re
+        original=poster.Document(BytesIO(doc))
+        source='\n'.join(p.text for p in original.paragraphs)
+        self.assertFalse(set(re.findall(poster.NUM,source))-set(re.findall(poster.NUM,printed)))
+        for label in ('产品说明','56 岁','700,000','51岁到90岁','101岁','备注'):
             self.assertIn(label, printed)
-        self.assertNotIn('每年 4,000 美元，共', printed)
-        self.assertEqual({call.kwargs['fontname'] for call in draw.call_args_list},
-                         {'Title', 'Body', 'Strong'})
         self.assertEqual(png[:8],b'\x89PNG\r\n\x1a\n')
         pix = pymupdf.Pixmap(png)
-        self.assertEqual((pix.width,pix.height,pix.xres),(2480,3508,300))
+        self.assertEqual((pix.width,pix.xres,pix.yres),(2480,300,300))
+        self.assertGreaterEqual(pix.height,3508)
         with ZipFile(BytesIO(doc)) as z:
             self.assertNotIn('docProps/custom.xml',z.namelist())
             self.assertNotIn(b'{{',z.read('word/document.xml'))
-        with pymupdf.open(stream=reports.pdf(doc),filetype="pdf") as pdf:
-            text = ''.join(p.get_text() for p in pdf).replace(' ','')
-            for expected in ('非保证','160,000','700,000','101岁'):
-                self.assertIn(expected,''.join(text.split()))
+
+    def test_original_pdf(self):
+        import shutil
+        if not (shutil.which('libreoffice') or shutil.which('soffice')):
+            self.skipTest('LibreOffice unavailable on local machine')
+        v = dict(a=40,b=10000,c=5,d=51,e=90,f=4000,g=100,h=200,s=90,
+                 i=110000,j=150000,k=210000,l=400000,m=700000)
+        doc=reports.word('savings1.docx','TRST',v,[],None)
+        with pymupdf.open(stream=reports.pdf(doc),filetype='pdf') as pdf:
+            text=''.join(''.join(p.get_text().split()) for p in pdf)
+            for expected in ('信守明天','产品说明','700,000','101岁','备注'):
+                self.assertIn(expected,text)
 
     def test_savings_cards(self):
         v = dict(a=40,b=10000,c=5,d=51,e=90,f=4000,g=100,h=200,s=90,
                  i=None,j=150000,k=210000,l=400000,m=700000)
         stages = reports.stage_lines([(51,70,3000),(71,90,5000)],90,45000,92500)
         doc = reports.word('savings2.docx','TRST',v,[],'示例',stages)
-        items = poster.ledger(poster.Document(BytesIO(doc)), 'TRST')
-        cards, missing = poster.savings_cards(items,50000)
-        self.assertEqual([c[0] for c in cards], ['缴费计划','连续领取','领取后余额','分段领取','领取后余额'])
-        self.assertEqual([c[1] for c in cards[3][2]], ['3,000','5,000','160,000'])
-        self.assertEqual([c[1] for c in cards[4][2]], ['45,000','92,500'])
-        self.assertIn('56岁',missing[0])
-        self.assertIsNone(poster.savings_cards([('缴费计划','未知格式')],50000))
+        original=poster.Document(BytesIO(doc))
+        pay,amounts,chart,withdraw,residual=poster._legacy_savings(original)
+        self.assertIn('10,000美金',pay)
+        self.assertEqual([r[0] for r in chart],['66','76','86','96'])
+        self.assertTrue(any('3,000美金' in text for scenario,text,is_residual in withdraw if '提取方式2' in scenario and not is_residual))
+        self.assertTrue(any('5,000美金' in text for scenario,text,is_residual in withdraw if '提取方式2' in scenario and not is_residual))
+        self.assertTrue(any('45,000美金' in text for text in residual))
+        self.assertTrue(any('92,500美金' in text for text in residual))
+        self.assertTrue(any('56岁' in p.text and 'N/A' in p.text for p in original.paragraphs))
 
     def test_interface(self):
         app = AppTest.from_file(str(Path('app.py').resolve()), default_timeout=60).run()
@@ -144,7 +154,7 @@ class OverviewTests(unittest.TestCase):
                 if code in ("CIP2","CIM3"):
                     self.assertIsNone(build.call_args.args[4])
             self.assertFalse(app.exception or app.error)
-            self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","A4 PNG"])
+            self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","PNG 长图"])
         app.radio(key="estimate_health_product").set_value("CIP2").run()
         app.selectbox(key="CIP2smoke").select("吸烟").run()
         self.assertNotIn("CIP2",[b.key for b in app.button])

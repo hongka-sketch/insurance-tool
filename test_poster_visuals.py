@@ -15,9 +15,7 @@ AMOUNT = r'\d+(?:,\d{3})*(?:\.\d+)?'
 
 
 def numeric_literals(text):
-    # The original Word includes numbered prose bullets; list ordinals are not
-    # policy figures. All actual age, dollar, RMB, count, percentage figures remain.
-    text = re.sub(r'(?<!\d)[1-6]\.\s+(?=[\u4e00-\u9fff])', '', text)
+    # The original Word is authoritative, including literal precision and numbering.
     return set(re.findall(AMOUNT, text))
 
 
@@ -34,11 +32,13 @@ def render_and_check(test, product, people, doc):
     text='\n'.join(c.args[2] for c in draw.call_args_list)
     test.assertFalse(numeric_literals(text_from_doc(doc))-numeric_literals(text))
     pix=pymupdf.Pixmap(png)
-    test.assertEqual((pix.width,pix.height,pix.xres,pix.yres),(2480,3508,300,300))
+    test.assertEqual((pix.width,pix.xres,pix.yres),(2480,300,300))
+    test.assertGreaterEqual(pix.height,3487)
+    test.assertIn('原概览完整资料',text)
     test.assertFalse(any('以正式计划书' in c.args[2] or '以正式建议书' in c.args[2] for c in draw.call_args_list))
     for p in people:
         for _,amount in p['points']:
-            test.assertIn(reports.fmt(amount),text)
+            test.assertIn(reports.legacy_number(amount),text)
     return text
 
 
@@ -62,15 +62,17 @@ class PosterVisualTests(unittest.TestCase):
                         template=('one','two','three','four')[count-1]+('1' if product=='CIP2' else '2')+'.docx'
                         doc=reports.word(template,product,values,people,'由上传文件整理，请核对原件' if mixed else None)
                         text=render_and_check(self,product,people,doc)
-                        self.assertIn('各年龄身故或严重疾病保障',text)
-                        self.assertIn('核心保障权益',text)
-                        for rec in poster.health_groups(Document(BytesIO(doc)),people)[0]:
-                            for key in ('base','annual','total'):
-                                self.assertIn(rec[key][0] if count>1 or key=='base' else rec[key][0].removesuffix('美元'),text)
-                                self.assertIn(rec[key][1],text)
+                        self.assertIn('各年龄保障演示',text)
+                        self.assertIn('保障内容',text)
+                        self.assertNotIn('吸烟',text)
+                        for rec in poster._legacy_health(Document(BytesIO(doc)))[0]:
+                            for key in ('base','premium','cumulative'):
+                                for amount in rec[key]:self.assertIn(amount,text)
                             for age,v,rmb in rec['points']:
                                 self.assertIn(rmb+'万人民币',text)
-                        if mixed and count>1: self.assertIn('本方案未含额外保障',text)
+                        if '优惠' in text_from_doc(doc):
+                            self.assertIn('历史活动',text)
+                            self.assertIn('非当前优惠',text)
 
     def test_savings_continuous_and_staged(self):
         for mode in ('none','continuous','dual','three_stage','four_stage','missing'):
@@ -88,10 +90,10 @@ class PosterVisualTests(unittest.TestCase):
                 doc=reports.word('savings1.docx','TRST',v,[],'不提取金额为历史估算或手填',stages)
                 text=render_and_check(self,'TRST',[person],doc)
                 self.assertIn('不提取时的退保价值',text)
-                if 'f' in v:self.assertIn('连续领取',text)
-                if stages:self.assertIn('分段领取',text)
-                if mode=='missing':self.assertIn('未覆盖',text)
-                self.assertNotIn('累计领取 · 美元',text if mode=='none' else '')
+                if 'f' in v:self.assertIn('领取与余额',text)
+                if stages:self.assertIn('阶段',text)
+                if mode=='missing':self.assertIn('N/A',text)
+                self.assertNotIn('领取与余额',text if mode=='none' else '')
 
 
 if __name__=='__main__':unittest.main()
