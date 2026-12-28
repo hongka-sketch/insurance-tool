@@ -33,8 +33,8 @@ def render_and_check(test, product, people, doc):
     test.assertFalse(numeric_literals(text_from_doc(doc))-numeric_literals(text))
     pix=pymupdf.Pixmap(png)
     test.assertEqual((pix.width,pix.xres,pix.yres),(2480,300,300))
-    test.assertGreaterEqual(pix.height,3487)
-    test.assertIn('原概览完整资料',text)
+    test.assertEqual(pix.height,3508)
+    test.assertIn('补充数字与示例',text)
     test.assertFalse(any('以正式计划书' in c.args[2] or '以正式建议书' in c.args[2] for c in draw.call_args_list))
     for p in people:
         for _,amount in p['points']:

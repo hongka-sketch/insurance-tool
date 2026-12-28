@@ -154,7 +154,7 @@ class OverviewTests(unittest.TestCase):
                 if code in ("CIP2","CIM3"):
                     self.assertIsNone(build.call_args.args[4])
             self.assertFalse(app.exception or app.error)
-            self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","PNG 长图"])
+            self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","PNG A4 图片"])
         app.radio(key="estimate_health_product").set_value("CIP2").run()
         app.selectbox(key="CIP2smoke").select("吸烟").run()
         self.assertNotIn("CIP2",[b.key for b in app.button])
