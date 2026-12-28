@@ -46,6 +46,27 @@ class GuidanceTests(unittest.TestCase):
             app.checkbox(key=code+"manual").check().run()
             check(i)
 
+    def test_upload_naming_guides_and_generic_labels(self):
+        app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
+        tab = app.tabs[0]
+        self.assertEqual(tab.warning[0].value, "新产品推出后，请立即通知开发者更新计划书解析。")
+        self.assertTrue(any("文件命名规则说明" in w.value for w in tab.markdown))
+        guide = next(w.value for w in tab.markdown if "命名格式注意两个关键" in w.value)
+        for name in ("4岁人士存20000", "6岁人士存10000", "基础单次保25年供", "新加倍保20年供"):
+            self.assertIn(name, guide)
+        self.assertTrue(any("连续提取文件命名参考" in w.value for w in tab.caption))
+        self.assertTrue(any("分阶段提取文件命名参考" in w.value for w in tab.caption))
+        app.tabs[0].selectbox[0].set_value("四人重疾险").run()
+        self.assertEqual(app.tabs[0].radio[0].options, ["单次保","多次保"])
+        for code, label in (("CIP2","单次保"),("CIM3","多次保")):
+            app.tabs[0].radio[0].set_value(code).run()
+            self.assertEqual(sum(label+"文件命名参考" in w.value for w in app.tabs[0].caption),4)
+            app.selectbox(key="estimate_type").set_value("一人重疾险").run()
+            app.radio(key="estimate_health_product").set_value(code).run()
+            self.assertEqual(app.radio(key="estimate_health_product").options,["单次保","多次保"])
+            self.assertTrue(any(w.value==label for w in app.tabs[1].subheader))
+        self.assertFalse(app.exception)
+
     def test_multilife_estimates_do_not_write_samples(self):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
         for count, label, template in ((2,"二人重疾险","two"), (3,"三人重疾险","three"), (4,"四人重疾险","four")):

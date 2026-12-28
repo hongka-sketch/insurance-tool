@@ -1,4 +1,5 @@
 """Only numeric, validated sample fields; never store PDF, filename, or raw text."""
+import logging
 import hashlib
 import json
 import re
@@ -89,7 +90,7 @@ def save(files,product):
         cfg=st.secrets['insurance_samples']
         endpoint=cfg['url']; token=cfg['write_token']
     except Exception:
-        st.warning('样本库暂未连接，概览功能仍可正常使用。')
+        logging.getLogger(__name__).warning('Reference storage configuration unavailable; overview unaffected.')
         return
     for f in files:
         try:
@@ -101,4 +102,4 @@ def save(files,product):
                 result=json.load(resp)
                 if not result.get('ok'):raise ValueError('write not confirmed')
         except Exception:
-            st.warning('本次样本未确认保存，概览生成不受影响。')
+            logging.getLogger(__name__).warning('Reference storage write not confirmed; overview unaffected.')

@@ -65,8 +65,11 @@ def show_savings(v, key, source, template='savings1.docx', stages=(), html=False
     export(key, 'TRST', v, [person], source, template, stages, html, uploaded)
 
 
+UI_PRODUCT_NAMES = {'TRST': '储蓄险', 'CIP2': '单次保', 'CIM3': '多次保'}
+
+
 def health(product, count=1):
-    st.subheader(reports.NAMES[product])
+    st.subheader(UI_PRODUCT_NAMES[product])
     st.caption(f"美元 · 中国内地 · 标准新单 · {count} 人概览 · 年保费不含征费")
     detail = ("20 年缴可试算 8 万至 20 万美元，超过 10 万的部分按分段费率计算。不同缴费期的红利不能套用。"
               if product=='CIM3' else "20 年缴可按比例试算 8 万至 15 万美元。超过 15 万的折扣起点未确认，保单转换不适用。")
@@ -144,7 +147,7 @@ def health_entry(product, person_key):
 
 
 def savings(prefer_staged=False):
-    st.subheader("信守明天")
+    st.subheader(UI_PRODUCT_NAMES["TRST"])
     st.caption("美元 · 中国内地 · 5 年缴 · 普通年缴，不含预缴优惠")
     st.warning("目前试算算法尚未完善，今后会逐步完善。当前自动试算有效范围：投保翌年岁 1–64 岁、年缴 5,000–100,000 美元、缴费 5 年；提取从第 6 个保单年度末起、最迟至 101 岁。这是工具的试算限制，不是保险公司的投保限制。演示含非保证收益，正式投保请核对建议书。")
     st.caption("每项旁的问号说明填写方法、用途与范围。可输入范围大于可自动试算范围时，可按正式建议书手填。")
@@ -270,27 +273,64 @@ def savings(prefer_staged=False):
 TEMPLATE_CHOICES = ["储蓄险", "储蓄险添加", "一人重疾险", "二人重疾险", "三人重疾险", "四人重疾险"]
 
 
+# 命名建议用于归档与识别，不影响 PDF 正文解析。
+SAVINGS_CONTINUOUS_NAME = "4岁人士存20000美金存5年_19到85岁提取12000"
+SAVINGS_STAGED_NAME = "6岁人士存10000美金存5年_19到22岁提取8000_31岁提取20000_61到85岁提取31000"
+HEALTH_NAMES = {
+    "CIP2": "1岁男孩 15万美金起始保额 基础单次保25年供",
+    "CIM3": "4岁男孩 10万美金起始保额 新加倍保20年供",
+}
+
+
+def filename_guide():
+    st.divider()
+    st.markdown("### 📝 文件命名规则说明")
+    st.caption("以下是方便识别及归档的文件名参考示例。无需强制改名，系统直接读取 PDF 正文。")
+    st.markdown(f"""
+**一、文件命名格式举例：**
+
+1. **储蓄险：**
+   - **连续提取：** `{SAVINGS_CONTINUOUS_NAME}`
+   - **分阶段提取：** `{SAVINGS_STAGED_NAME}`
+2. **单次保：**
+   - `{HEALTH_NAMES['CIP2']}`
+3. **多次保（加倍保）：**
+   - `{HEALTH_NAMES['CIM3']}`
+
+**二、命名格式注意两个关键：**
+
+1. 核心是**数字的顺序**不要错。
+2. **储蓄险**的金额不以万计，而**重疾险**则以万计。
+""")
+
+
 def upload():
-    st.warning("新产品推出后，请立即通知开发者更新计划书解析。生成概览时，仅将已核对的匿名计划书数值录入样本库，不保存原始PDF或身份资料。")
+    st.warning("新产品推出后，请立即通知开发者更新计划书解析。")
     choice = st.selectbox("原模板", ["储蓄险","储蓄险添加","一人重疾险","二人重疾险","三人重疾险","四人重疾险"])
     source = "由上传文件整理，请核对原件"
     try:
         if "储蓄" in choice:
             st.caption("从正文读取金额和提取年度，无需按固定格式改名。")
             file = st.file_uploader("主计划书 PDF",type="pdf")
+            st.caption(f"连续提取文件命名参考：`{SAVINGS_CONTINUOUS_NAME}`")
             extra = st.file_uploader("分阶段提取 PDF（可选）",type="pdf")
+            st.caption(f"分阶段提取文件命名参考：`{SAVINGS_STAGED_NAME}`")
             st.caption("第二份适用于同年龄、同缴费期和同年缴金额的另一套提取方案。")
             if file:
                 v, stages = read_savings(file, extra)
                 show_savings(v,'upload',source,'savings2.docx' if '添加' in choice else 'savings1.docx',
                              stages, html=True, uploaded=[file]+([extra] if extra else []))
         else:
-            product = st.radio("产品",['CIP2','CIM3'],format_func=reports.NAMES.get,horizontal=True)
-            files = [st.file_uploader(f"第 {i+1} 份计划书",type="pdf") for i in range("一二三四".index(choice[0])+1)]
+            product = st.radio("产品",['CIP2','CIM3'],format_func=UI_PRODUCT_NAMES.get,horizontal=True)
+            files = []
+            for i in range("一二三四".index(choice[0])+1):
+                files.append(st.file_uploader(f"第 {i+1} 份计划书",type="pdf"))
+                st.caption(f"{'单次保' if product=='CIP2' else '多次保'}文件命名参考：`{HEALTH_NAMES[product]}`")
             if all(files):
                 show_health(product, [read_health(f,product) for f in files], 'upload',source,uploaded=files)
     except Exception:
         st.error("未能核对产品、提取时段或关键金额。请检查是否为匹配的美元建议书，或改用手填。")
+    filename_guide()
 
 
 st.set_page_config(page_title="保险计划书工具", layout="centered")
@@ -305,8 +345,8 @@ with tabs[1]:
     if "储蓄" in choice:
         savings(prefer_staged="添加" in choice)
     else:
-        product = st.radio("产品", ["CIP2","CIM3"], format_func=reports.NAMES.get, horizontal=True,
-                           key="estimate_health_product", help="按原计划对应的具体产品选择：危疾守护宝（单次保）、诚保一生（多次保）。")
+        product = st.radio("产品", ["CIP2","CIM3"], format_func=UI_PRODUCT_NAMES.get, horizontal=True,
+                           key="estimate_health_product", help="按计划书上的保障类型选择单次保或多次保。不同类型适用不同试算条件，不能混用。")
         health(product, "一二三四".index(choice[0])+1)
 with tabs[2]:
     learning.show()
