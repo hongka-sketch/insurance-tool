@@ -354,9 +354,8 @@ def main_page():
         advisor_access.show()
 
 def private_admin_page():
-    st.title("保险企业家成长中心 · 管理")
-    st.caption("仅限管理员。实际登录与激活码管理均由独立后台处理。")
-    st.link_button("进入后台登录", advisor_access.URL + "/admin", type="primary")
+    import advisor_admin
+    advisor_admin.show()
 
 st.navigation([
     st.Page(main_page, title="保险计划书工具", default=True),
