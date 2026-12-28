@@ -10,7 +10,7 @@ SECRET=Path.home()/'.config/baoxianyi-samples/secrets.json'
 
 def request(path, query=None):
     token=json.loads(SECRET.read_text())['READ_TOKEN']
-    req=urllib.request.Request(ENDPOINT+path+('?' + urllib.parse.urlencode(query) if query else ''),headers={'Authorization':'Bearer '+token})
+    req=urllib.request.Request(ENDPOINT+path+('?' + urllib.parse.urlencode(query) if query else ''),headers={'Authorization':'Bearer '+token,'User-Agent':'baoxianyi-sample-review/1.0'})
     with urllib.request.urlopen(req,timeout=20) as r: data=json.load(r)
     if not data.get('ok'):raise RuntimeError('sample read failed')
     return data

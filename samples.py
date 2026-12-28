@@ -96,7 +96,7 @@ def save(files,product):
             data=sample(f,product)
             body=json.dumps(data,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
             key=hashlib.sha256(body).hexdigest()
-            req=urllib.request.Request(endpoint.rstrip('/')+'/v1/samples',body,{'Authorization':'Bearer '+token,'Content-Type':'application/json','X-Sample-ID':key},method='POST')
+            req=urllib.request.Request(endpoint.rstrip('/')+'/v1/samples',body,{'Authorization':'Bearer '+token,'Content-Type':'application/json','User-Agent':'baoxianyi-streamlit/1.0','X-Sample-ID':key},method='POST')
             with urllib.request.urlopen(req,timeout=8) as resp:
                 result=json.load(resp)
                 if not result.get('ok'):raise ValueError('write not confirmed')
