@@ -118,7 +118,7 @@ def width(text, size, face="Body"):
 def wrap(text, size, limit):
     lines = []
     line = ''
-    for part in re.findall(r'[0-9][\d,.]*%?|[a-zA-Z]+|.',text,re.S):
+    for part in re.findall(r'[0-9][\d,.]*%?(?:万?美元|万?美金|万?人民币|岁|年|次)?|[a-zA-Z]+|.',text,re.S):
         if part == '\n':
             lines.append(line)
             line = ''
@@ -133,141 +133,431 @@ def wrap(text, size, limit):
     return lines+[line]
 
 
+# All client-facing labels are taken from the existing overview, with monetary
+# figures preserved verbatim. Charts are illustrations of those figures only.
+NUM = r'\d+(?:,\d{3})*(?:\.\d+)?'
+MONEY = rf'({NUM})\s*(万?美金|万?美元|万?人民币)'
+BG = rgb('F7F6F2')
+NAVY = rgb('142B3D')
+LINE = rgb('D6E0DF')
+TINT = rgb('EEF3F2')
+BRONZE = rgb('C4A66A')
+DARKGOLD = rgb('826A35')
+
+
+def number_value(t):
+    return float(t.replace(',', ''))
+
+
+def tidy(t):
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def money_parts(t):
+    return [''.join(m.groups()).replace('美金','美元') for m in re.finditer(MONEY,t)]
+
+
+def compact(t):
+    return tidy(t).replace('美金','美元').replace('大病','重疾')
+
+
+def health_groups(document, people):
+    """Read each actual Word group. Shared cells are broadcast, distinct people
+    are never inferred from another person's numbers, age, or bonus."""
+    result, covers, extras = [], [], []
+    for table in document.tables:
+        rr=[]
+        for row in table.rows:
+            cells=[]; last=None
+            for c in row.cells:
+                if c._tc is not last:
+                    cells.append(c.text.strip()); last=c._tc
+            rr.append(cells)
+        member=next(r for r in rr if r[0] in ('家庭成员','受保人'))
+        count=len(member)-1
+        def vals(prefix):
+            return next(r[1:] for r in rr if prefix(r[0].replace('\n','')))
+        def at(v,i):
+            return v[i] if len(v)>1 else v[0]
+        plan=vals(lambda s:s.startswith('计划'))
+        base=next((r[1:] for r in rr if r[0] in ('初始保额','起始保额')),plan)
+        term=vals(lambda s:s=='供款期')
+        yearly=vals(lambda s:'每年' in s and not s.startswith('全家'))
+        total=vals(lambda s:s[0].isdigit() and ('总保费' in s or '总储蓄' in s))
+        projected=vals(lambda s:s.startswith('各年龄') or s.startswith('不同年纪'))
+        benefits=vals(lambda s:s=='保障内容')
+        family=next((r[1] for r in rr if r[0].startswith('全家')), '')
+        if family: extras.append(compact(family))
+        for i in range(count):
+            person=people[len(result)]
+            age_row=at(projected,i)
+            point_matches=list(re.finditer(rf'(\d+)岁[：:]\s*({NUM})\s*美金\s*[（(]\s*({NUM})\s*万人民币[）)]',age_row))
+            if len(point_matches)!=len(person['points']):
+                raise ValueError('无法对应原概览的年龄保障金额')
+            points=[(int(m[1]),m[2],m[3]) for m in point_matches]
+            if any(a!=b or number_value(v)!=n for (a,v,_),(b,n) in zip(points,person['points'])):
+                raise ValueError('原概览与年龄保障金额不一致')
+            # A plan can omit explicit basic cover in its name (notably one2);
+            # the dedicated row or original plan gives the same actual amount.
+            base_values=money_parts(at(base,i))
+            if len(base_values)<2:
+                raise ValueError('原概览初始保额资料不足')
+            annual_values=money_parts(at(yearly,i)); total_values=money_parts(at(total,i))
+            if len(annual_values)<2 or len(total_values)<2:
+                raise ValueError('原概览保费资料不足')
+            bonus=compact(age_row[:point_matches[0].start()]).strip()
+            if person.get('extra'):
+                # Preserve exact original period and optional sums, but condense
+                # repeated words in the displayed expression.
+                bonus=bonus.replace('投保前','前').replace('额外送','附加').replace('（送50%保额）','（+50%）')
+            else:
+                bonus='本方案未含额外保障'
+            result.append({'label':person['label'],'base':base_values[:2],
+                           'annual':annual_values[:2],'total':total_values[:2],
+                           'term':compact(at(term,i)), 'points':points,'bonus':bonus,
+                           'ratio':next(iter(re.findall(rf'86岁[^。]*?是大人的({NUM})倍',age_row)),None)})
+            covers.append(at(benefits,i))
+    if len(result)!=len(people):
+        raise ValueError('原概览与受保人数量不一致')
+    return result,covers,extras
+
+
+def cover_details(covers, product):
+    """Use the existing overview's disease categories, percentages and examples.
+    Remove verbal duplication, never substitute recalculated example values."""
+    detail=[]
+    for body in covers:
+        chunks=re.split(r'(?<!\d)(?=[1-6]\.\s+)',body)
+        disease=compact(chunks[0]).replace('（包括',' · ').replace('）','')
+        parts=[re.sub(r'^[1-6]\.\s+','',compact(p)) for p in chunks[1:] if p.strip()]
+        if len(parts)<2:
+            raise ValueError('原概览保障内容无法匹配')
+        amounts=money_parts(parts[0])
+        # Formula in the source repeats the base; preserve the distinct displayed
+        # base and actual example endpoints exactly, even if an example is generic.
+        early='轻疾例 '+amounts[0]+'；'+amounts[-2]+' / '+amounts[-1] if len(amounts)>=3 else parts[0]
+        main=money_parts(parts[1])
+        if product=='CIP2':
+            # 96-year example: retain benefit, basic sum and dividend exactly.
+            next_line='96岁例 '+main[0]+' = '+main[1]+' 基本 + '+main[2]+' 红利' if len(main)>=3 else parts[1]
+            detail.append((disease,early,next_line,''))
+        else:
+            death=money_parts(parts[2]) if len(parts)>2 else []
+            pension=money_parts(parts[-1]);
+            # One-person and family templates express pension in different units;
+            # the last literal amount remains untouched.
+            next_line='最高示意 '+main[-1]+' · 身故 '+death[-1] if main and death else parts[1]
+            pension_line='终身年金例 '+pension[-1]+'/年' if pension else parts[-1]
+            detail.append((disease,early,next_line,pension_line))
+    return detail
+
+
 def render(product, people, doc):
     accent = rgb(THEMES[product])
     content = Document(io.BytesIO(doc))
-    items = ledger(content, product)
-    savings = savings_cards(items, people[0]['metrics'][1][1]) if product=="TRST" else None
-    family = len(people)>1
-    if not family:
-        items = [(name, re.sub(r' +(?=[1-9]\. |\d+岁：)', '\n', t)) for name,t in items]
+    items=ledger(content,product)
+    family=len(people)>1
     with fitz.open() as out:
-        page = out.new_page(width=800,height=1131.6)
+        page=out.new_page(width=800,height=1131.6)
+        for face,font in FONTS.items(): page.insert_font(fontname=face,fontbuffer=font.buffer)
 
         def rect(x,y,w,h,color):
-            if w>0:
-                page.draw_rect((x,y,x+w,y+h), color=None,fill=color)
+            if w>0 and h>0: page.draw_rect((x,y,x+w,y+h), color=None,fill=color)
 
-        for face, font in FONTS.items():
-            page.insert_font(fontname=face, fontbuffer=font.buffer)
-
-        def text(x,y,t,size=15,color=INK,face="Body",limit=730):
-            size = min(size, size*limit/max(1,width(t,size,face)))
+        def text(x,y,t,size=15,color=INK,face='Body',limit=730,align='left'):
+            t=str(t)
+            size=min(size,size*limit/max(1,width(t,size,face)))
             if not all(FONTS[face].has_glyph(ord(c)) for c in t):
-                face = "china-s"
-                size = min(size, limit/len(t))
+                face='china-s';size=min(size,limit/max(1,len(t)))
+            length=width(t,size,face) if face in FONTS else size*len(t)
+            if align=='right':x-=length
+            elif align=='center':x-=length/2
             page.insert_text((x,y),t,fontname=face,fontsize=size,color=color)
 
-        rect(0,0,800,1132,PAPER)
-        rect(0,0,800,211,INK)
-        # 右侧日出与层叠山脊，留出左侧标题和投保条件。
-        for radius in (54,68,82):
-            page.draw_circle((655,85),radius,color=rgb('385364'),width=.6)
-        page.draw_circle((655,85),37,fill=GOLD,color=None)
-        for level,color in enumerate(('436876','2A5060','1A3C4D')):
-            ridge = [(x,135+level*23+19*math.sin(x/48+level*2)+6*math.cos(x/19))
-                     for x in range(440,801,4)]
-            page.draw_polyline([(400,210),*ridge,(800,210)],fill=rgb(color),color=None)
-        rect(44,36,25,2,GOLD)
-        text(81,42,product+'    /    USD',15,GOLD,"Strong")
-        text(44,97,NAMES[product]+('   储蓄概览' if product=='TRST' else '   保障概览'),37,WHITE,"Title")
-        text(45,136,f"家庭方案   /   {len(people)} 人" if family else people[0]['label'],16,WHITE,limit=395)
-        rect(44,171,712,96,rgb('E2E6E3'))
-        rect(44,168,712,96,WHITE)
-        for j,(title,_) in enumerate(people[0]['metrics']):
-            x=44+j*238
-            if j:
-                rect(x,187,1,58,rgb('DEE6E5'))
-            text(x+20,197,('合计' if family else '')+title,14,MUTED)
-            value = sum(p['metrics'][j][1] for p in people)
-            text(x+20,239,fmt(value),30,accent,"Strong",198)
+        def lines(x,y,t,size=13,color=MUTED,face='Body',limit=650,step=None):
+            step=step or size*1.35
+            for line in wrap(t,size,limit):
+                text(x,y,line,size,color,face,limit);y+=step
+            return y
 
-        y=293
-        if not family:
-            text(44,307,'不提取时的退保价值' if product=='TRST' else '各年龄身故或严重疾病保障',20,INK,"Strong")
-            text(684,306,'单位   美元',13,MUTED)
+        def section(y,name,sub=''):
+            rect(36,y-16,4,24,BRONZE)
+            text(48,y+2,name,21,NAVY,'Strong')
+            if sub: text(764,y,sub,13,MUTED,'Body',limit=360,align='right')
+
+        rect(0,0,800,1132,BG)
+        rect(0,0,800,165,NAVY)
+        rect(36,27,27,2,BRONZE)
+        text(75,33,'保险计划概览  /  USD',12,GOLD,'Strong')
+        # Abstract refined linework, not a speculative upward return curve.
+        for i in range(7):
+            x=690+i*14
+            page.draw_line((x-95,0),(x+28,166),color=rgb('2C4558'),width=0.8)
+        text(36,85,{'TRST':'储蓄险','CIP2':'单次保','CIM3':'多次保'}[product]+' 计划书',36,WHITE,'Title')
+        text(38,114,f'家庭方案 · {len(people)} 位受保人（独立保单）' if family else people[0]['label'],17,WHITE,'Body',limit=675)
+        text(764,117,'美元计价',12,GOLD,'Strong',align='right')
+        # Unified 3 KPI tiles. Chart labels use the original document amounts,
+        # top cards preserve the previous PNG summary totals.
+        for j,(label,_) in enumerate(people[0]['metrics']):
+            x=36+j*246
+            rect(x,139,236,103,WHITE)
+            rect(x,139,236,3,accent if j!=2 else BRONZE)
+            text(x+14,166,('合计' if family else '')+label,13,MUTED,'Strong',limit=208)
+            text(x+14,205,fmt(sum(p['metrics'][j][1] for p in people)),30,NAVY,'Title',limit=208)
+            text(x+14,227,'美元',12,accent,'Strong',limit=208)
+
+        if product=='TRST':
+            savings=savings_cards(items,people[0]['metrics'][1][1]);
+            if not savings:
+                # Irregular uploaded schedules can have more than three stages;
+                # parse those stages as long as they fit on the A4 image below.
+                savings=_all_savings_cards(items,people[0]['metrics'][1][1])
+            cards,missing=savings
+            pay=cards[0]
+            # Existing Word monetary units / exchange assumptions remain literal.
+            for j,(_,_,note) in enumerate(pay[2]):
+                text(48+j*246,256,note,13,MUTED,limit=236)
+            section(291,'不提取时的退保价值','不同年龄为独立演示 · 美元')
             points=people[0]['points']
-            peak=max(1,max(v for a,v in points))
-            height=154 if product=='TRST' and len(items)<=4 else 97
-            if savings and len(savings[0])==1:
-                height=380
-            baseline=370+height
-            step=712/len(points)
-            rect(44,baseline,712,1,rgb('CFDAD9'))
-            for i,(age,value) in enumerate(points):
-                x=44+step*(i+.5)
-                h=height*value/peak
-                color=accent if i==len(points)-1 else rgb('466878')
-                rect(x-27,baseline-h,54,h,color)
-                if h>4:
-                    rect(x-27,baseline-h,54,3,GOLD)
-                size=min(19,(step-8)/width(fmt(value),1,"Strong"))
-                text(x-width(fmt(value),size,"Strong")/2,baseline-h-11,fmt(value),size,color,"Strong")
-                label=f'{age} 岁'
-                text(x-width(label,15)/2,baseline+25,label,15,MUTED)
-            y=baseline+58
-        text(44,y+10,'保单明细' if product=='TRST' else '保障与保费明细',20,INK,"Strong")
-        text(615,y+9,'美元 : 人民币  ≈  1:7',14,MUTED)
-        y+=29
-        rect(44,y-2,712,2,accent)
-        if savings:
-            cards, missing = savings
+            peak=max(1,max(v for _,v in points)); step=728/max(1,len(points))
+            y0,base=332,490
+            rect(36,307,728,216,WHITE)
+            for i in range(1,4):
+                yy=base-(base-y0)*i/4
+                page.draw_line((48,yy),(752,yy),color=LINE,width=.6,dashes='[2 3]')
+            page.draw_line((48,base),(752,base),color=LINE,width=.8)
+            for i,(age,amt) in enumerate(points):
+                x=36+step*(i+.5);h=(base-y0)*amt/peak
+                rect(x-31,base-h,62,h,accent if i==len(points)-1 else rgb('729D99'))
+                if h>4: rect(x-31,base-h,62,3,BRONZE)
+                text(x,base-h-9,fmt(amt),18,NAVY,'Strong',limit=step-10,align='center')
+                text(x,base+20,f'{age} 岁',15,MUTED,'Strong',align='center')
+            y=545
             if missing:
-                text(44,y+21,'  /  '.join(missing),14,MUTED)
-                y+=34
-            step=min(218,(1089-y)/len(cards))
-            for i,(label,subtitle,cols) in enumerate(cards):
-                top=y+i*step+7
-                mid=top+(step-14)/2
-                balance=label=='领取后余额'
-                rect(90,top,666,step-14,INK if balance else WHITE)
-                if i+1<len(cards):
-                    rect(61,mid,2,step,rgb('B6CEC7'))
-                page.draw_circle((62,mid),14,fill=INK if balance else accent,color=None)
-                text(57,mid+5,str(i+1),14,GOLD if balance else WHITE,'Strong')
-                text(110,mid-4,label,21,GOLD if balance else accent,'Title',124)
-                text(111,mid+23,subtitle,15,WHITE if balance else MUTED,'Body',126)
-                colwidth=508/len(cols)
-                if balance:
-                    amounts=[float(v.replace(',','')) for _,v,_ in cols]
-                for j,(caption,value,note) in enumerate(cols):
-                    x=248+j*colwidth
-                    rect(x,mid-step*.25,1,step*.5,rgb('3C5864' if balance else 'DFE8E6'))
-                    left=x+min(22,colwidth*.08)
-                    limit=colwidth*.85
-                    base=mid+(5 if note or balance else 21)
-                    text(left,base-36,caption,15,WHITE if balance else MUTED,'Body',limit)
-                    text(left,base,value,32,GOLD if balance else INK,'Title',limit)
-                    if note:
-                        text(left,base+26,note,15,accent,'Body',limit)
-                    if balance:
-                        rect(left,base+20,limit,4,rgb('405C69'))
-                        rect(left,base+20,limit*amounts[j]/max(1,*amounts),4,GOLD)
+                y=lines(44,y,' · '.join(missing).replace('未覆盖，待核对','未覆盖 · 待核对'),13,MUTED,limit=710)+5
+            draw_cards=cards[1:]
+            if draw_cards:
+                section(y+2,'领取方案与期末余额','不同方案独立 · 不可相加')
+                y+=23
+                # Paired scenarios: separate withdrawals from residual values.
+                # Each stage has visually labeled span, annual amount and total.
+                blocks=[]
+                for label,sub,cols in draw_cards:
+                    rows_count=math.ceil(len(cols)/3) if len(cols)>3 else 1
+                    blocks.append((label,sub,cols,rows_count))
+                available=1064-y
+                total_rows=sum(r for *_,r in blocks)
+                row_h=min(106,(available-29*len(blocks))/max(1,total_rows))
+                if row_h<38: raise ValueError('领取阶段过多，单张 A4 无法清楚显示')
+                for idx,(label,sub,cols,rc) in enumerate(blocks):
+                    h=26+row_h*rc
+                    balance=label=='领取后余额'
+                    bg=NAVY if balance else WHITE
+                    rect(36,y,728,h-5,bg)
+                    text(50,y+20,label,17,GOLD if balance else accent,'Strong')
+                    text(750,y+20,sub,13,WHITE if balance else MUTED,align='right')
+                    for i,(caption,value,note) in enumerate(cols):
+                        per=min(3,len(cols)); r,c=divmod(i,per);cw=700/per
+                        left=50+c*cw;top=y+24+r*row_h
+                        if c: rect(left-9,top+5,1,row_h-11,rgb('4B5E6D') if balance else LINE)
+                        text(left,top+min(19,row_h*.28),caption,14,WHITE if balance else MUTED,'Strong',limit=cw-14)
+                        text(left,top+min(50,row_h*.67),value,24,GOLD if balance else NAVY,'Title',limit=cw-14)
+                        if note: text(left,top+row_h-9,note,12,WHITE if balance else MUTED,'Body',limit=cw-14)
+                        elif balance: rect(left,top+row_h-12,cw-15,3,rgb('415766'))
+                        if balance:
+                            maxval=max(1,*(number_value(v) for _,v,_ in cols))
+                            rect(left,top+row_h-12,(cw-15)*number_value(value)/maxval,3,BRONZE)
+                    y+=h
+            else:
+                # No withdrawal: accentuate the exact figures rather than inventing
+                # a hypothetical income or rate beyond the original illustration.
+                section(y+6,'保单缴费计划','不提取情景')
+                rect(36,y+28,728,175,WHITE)
+                text(50,y+57,pay[1],19,accent,'Strong')
+                for j,(caption,value,note) in enumerate(pay[2]):
+                    x=50+j*354
+                    text(x,y+93,caption,15,MUTED,'Strong')
+                    text(x,y+134,value,31,NAVY,'Title',limit=325)
+                    text(x,y+163,note,13,MUTED,limit=325)
+                text(36,y+245,'仅展示原概览中已有的年龄及退保价值。',15,MUTED)
         else:
-            # 保留保障明细及换算金额。多人共用一张图时按实际文字量排版。
-            for size in range(18,5,-1):
-                lines=[(name,wrap(t,size,558)) for name,t in items]
-                gap = min(90 if product=='TRST' else 22,(1085-y-sum(len(ls)*size*1.36 for _,ls in lines))/len(lines))
-                if gap>=size*.55:
-                    break
-            if gap<0:
-                raise ValueError("明细超过单页空间")
-            for i,(name,ls) in enumerate(lines):
-                h=len(ls)*size*1.36+gap
-                rect(44,y,712,h,WHITE)
-                rect(44,y,124,h,rgb('EBEFEE'))
-                rect(44,y+h-0.7,712,.7,rgb('D7DFDE'))
-                base=y+gap/2+size
-                text(56,base,name,min(size,15),accent,"Strong",104)
-                for j,line in enumerate(ls):
-                    text(184,base+j*size*1.36,line,size,INK,limit=558)
-                y+=h
-        # 导出前校验原模板中每个完整数字均能在图上找到。
-        def numbers(t):
-            return set(re.findall(r'\d+(?:,\d{3})*(?:\.\d+)?',t))
-        original = ' '.join(p.text for p in content.paragraphs)+' '+' '.join(' '.join(row) for row in rows(content))
-        if numbers(original)-numbers(page.get_text()):
-            raise ValueError('图片缺少原概览数值')
-        pix = page.get_pixmap(matrix=fitz.Matrix(2480/800,3508/1131.6))
+            records,covers,family_conversion=health_groups(content,people)
+            # Each column is an actual member's original overview. The chart uses
+            # one common scale and direct labels, so equal bar lengths equal value.
+            n=len(records); left=36; full=728; label_col=100; cw=(full-label_col)/n
+            if not family:
+                r=records[0]
+                # A single insured person doesn't need a repeated comparison
+                # table: show his or her exact source figures beneath the KPIs.
+                for j,key in enumerate(('base','annual','total')):
+                    us,rmb=r[key]
+                    caption=(us+' / ' if key=='base' else '')+rmb
+                    text(48+j*246,257,caption,14,MUTED,limit=222)
+                section(292,'前 10 年额外保障',r['term']+'缴费')
+                rect(36,307,728,82,TINT)
+                if people[0].get('extra'):
+                    text(50,346,'+50%',28,accent,'Title',limit=150)
+                    text(50,370,'额外保额',14,MUTED,'Strong')
+                else:
+                    text(50,352,'未附加',22,accent,'Title',limit=150)
+                bonus_text=r['bonus'].replace('前10年，送50%保额','').strip()
+                lines(226,337,bonus_text,15,NAVY,'Body',limit=518,step=20)
+                section(423,'各年龄身故或严重疾病保障','含非保证红利 · 美元')
+                rect(36,440,728,295,WHITE)
+                peak=max(1,max(number_value(v) for _,v,_ in r['points']));step=728/4;base=655;chart_h=155
+                for j in range(1,4):
+                    yy=base-chart_h*j/4
+                    page.draw_line((50,yy),(750,yy),color=LINE,width=.6,dashes='[2 3]')
+                page.draw_line((50,base),(750,base),color=LINE,width=.8)
+                for i,(age,v,rmb) in enumerate(r['points']):
+                    x=36+step*(i+.5);h=number_value(v)/peak*chart_h
+                    rect(x-37,base-h,74,h,BRONZE if i==3 else accent)
+                    text(x,base-h-12,v,20,NAVY,'Strong',limit=step-16,align='center')
+                    text(x,base+23,f'{age} 岁',16,MUTED,'Strong',align='center')
+                    text(x,base+46,rmb+'万人民币',13,MUTED,limit=step-16,align='center')
+                y=768
+            else:
+                if family_conversion:
+                    for idx,t in enumerate(dict.fromkeys(family_conversion)):
+                        text(36,255+idx*15,'全家每年 · '+t,12,MUTED,limit=720)
+                start=284
+                section(start,'受保人及缴费','金额单位 · 美元；人民币为示意')
+                top=start+16; rowh=38
+                rect(left,top,full,171,WHITE)
+                for i,record in enumerate(records):
+                    x=left+label_col+i*cw
+                    rect(x,top,cw-2,30,TINT)
+                    text(x+cw/2,top+19,f'第 {i+1} 人' if family else '个人方案',14,accent,'Strong',align='center')
+                    text(x+cw/2,top+43,record['label'].replace('  ',' '),11 if n>2 else 13,NAVY,'Strong',limit=cw-8,align='center')
+                    for j,key in enumerate(('base','annual','total')):
+                        yy=top+67+j*rowh
+                        us,rmb=record[key]
+                        text(x+cw/2,yy,us,17,NAVY,'Strong',limit=cw-8,align='center')
+                        text(x+cw/2,yy+16,rmb,11,MUTED,limit=cw-8,align='center')
+                    if i: rect(x-1,top+31,1,135,LINE)
+                for j,t in enumerate(('初始保额','每年保费','累计保费')):
+                    yy=top+67+j*rowh
+                    text(left+12,yy,t,13,MUTED,'Strong',limit=85)
+                    if j: rect(left+8,yy-18,full-16,.6,LINE)
+                y=top+178
+                # Bonus details differ per member; no family-wide assumption.
+                rect(left,y,full,66,TINT)
+                text(left+12,y+22,'前 10 年',14,accent,'Strong',limit=85)
+                text(left+12,y+41,'额外保障',12,MUTED)
+                for i,record in enumerate(records):
+                    x=left+label_col+i*cw
+                    s=11.5 if n>2 else 13
+                    bonus=record['bonus']
+                    # Split naturally after the age interval or punctuation, rather
+                    # than making a long horizontal row of source prose.
+                    ls=wrap(bonus,s,cw-12)
+                    if len(ls)>4: s=max(10,s*4/len(ls));ls=wrap(bonus,s,cw-12)
+                    for j,line in enumerate(ls): text(x+6,y+16+j*min(14,47/max(1,len(ls)-1)),line,s,NAVY,limit=cw-12)
+                y+=92
+                section(y,'各年龄身故或严重疾病保障','含非保证红利 · 同一数值尺度 · 美元')
+                y+=18; peak=max(1,max(number_value(v) for r in records for _,v,_ in r['points']))
+                rh=45
+                rect(left,y,full,4*rh+24,WHITE)
+                text(left+12,y+16,'演示年龄',12,MUTED,'Strong')
+                for i in range(n):
+                    x=left+label_col+i*cw
+                    text(x+cw/2,y+16,f'第 {i+1} 人' if family else '保障金额 / 人民币示意',12,accent,'Strong',limit=cw-8,align='center')
+                for pidx in range(4):
+                    yy=y+24+pidx*rh
+                    text(left+12,yy+23,str(records[0]['points'][pidx][0])+' 岁',15,NAVY,'Strong')
+                    if pidx:rect(left+8,yy,full-16,0.6,LINE)
+                    for i,record in enumerate(records):
+                        age,v,rmb=record['points'][pidx];x=left+label_col+i*cw+7
+                        text(x,yy+15,v,16,NAVY,'Strong',limit=cw-14)
+                        text(x+cw-14,yy+29,rmb+'万人民币',10,MUTED,limit=cw-14,align='right')
+                        rect(x,yy+34,cw-14,4,TINT)
+                        rect(x,yy+34,(cw-14)*number_value(v)/peak,4,accent if pidx<3 else BRONZE)
+                y+=4*rh+48
+                comparisons=[(i+1,r['ratio']) for i,r in enumerate(records) if r.get('ratio')]
+                if comparisons:
+                    text(44,y-12,'86岁保障比较 · '+'；'.join(f'第{i}人为第1人的{v}倍' for i,v in comparisons),13,MUTED,limit=716)
+                    y+=15
+            section(y,'核心保障权益','按原概览整理')
+            y+=17
+            detail=cover_details(covers,product)
+            # Shared clauses shown once as visual fact cards. Different per-person
+            # original examples below retain their own amounts/units.
+            if product=='CIP2':
+                cards=[('74 种','疾病保障','56种重疾 · 18种轻疾'),
+                       ('3 次','早期疾病','每次20%–25% 基本保额'),
+                       ('1 次','重疾或身故','100%基本保额 + 当年分红')]
+            else:
+                cards=[('127 种','疾病保障','56重疾 · 49轻疾；15儿童病况 · 7次级严重儿童病况'),
+                       ('20%–25%','早期疾病','每次基本保额'),
+                       ('高达 10 次','大病保障','每次100%基本保额'),
+                       ('100%','重疾后身故保障','1次 · 基本保额'),
+                       ('保费豁免','重疾及亲子','亲子豁免至26岁' if any('26岁' in c for c in covers) else '按保单约定适用'),
+                       ('6% / 年','老年病年金','帕金森及严重脑退化 · 终身')]
+            per=3; cwh=728/per; cardh=61
+            for i,(big,caption,note) in enumerate(cards):
+                r,c=divmod(i,per);x=36+c*cwh; yy=y+r*cardh
+                rect(x,yy,cwh-5,cardh-5,WHITE)
+                text(x+10,yy+22,big,18,accent,'Strong',limit=cwh-20)
+                text(x+10,yy+38,caption,13,NAVY,'Strong',limit=cwh-20)
+                text(x+10,yy+51,note,10,MUTED,limit=cwh-20)
+            y+=math.ceil(len(cards)/per)*cardh+4
+            # Preserve distinct example amounts in a compact 1–4-column grid.
+            examples=[]
+            for i,d in enumerate(detail):
+                vals=tuple(x for x in d[1:] if x)
+                if not any(vals==v for _,v in examples): examples.append((i,vals))
+            count=len(examples); cell=728/max(1,count)
+            for j,(i,vals) in enumerate(examples):
+                x=36+j*cell
+                text(x+8,y+14,f'金额例 · 第{i+1}人' if family and count>1 else '原概览金额例',12,accent,'Strong',limit=cell-15)
+                yy=y+28
+                for v in vals:
+                    yy=lines(x+8,yy,v,11.5 if count<3 else 10,MUTED,limit=cell-16,step=12)
+                if yy>1082: raise ValueError('保障例子超出 A4 空间')
+        # Small, legible and always present. These are qualifications, not a
+        # marketing promise. Never describe the age illustrations as guarantees.
+        rect(0,1089,800,43,NAVY)
+        text(36,1106,'美元 : 人民币 ≈ 1:7'+(' · 提取将影响后续保单价值。' if product=='TRST' else ' · 各年龄保障演示含非保证红利。'),12,WHITE,limit=728)
+        text(36,1122,'各年龄金额为独立演示，不可相加。' if product=='TRST' else (CLAIM_NOTE if any(CLAIM_NOTE in c.text for table in content.tables for c in table._cells) else '身故或严重疾病保障金额 · 美元'),11,GOLD,limit=728)
+
+        # Original full amount coverage guard. Ignore only decimal-independent
+        # item ordinals in benefit bullets; do not ignore real source figures.
+        def numbers(t):return set(re.findall(NUM,t))
+        original=' '.join(p.text for p in content.paragraphs)+' '+' '.join(' '.join(r) for r in rows(content))
+        original=re.sub(r'(?<!\d)[1-6]\.\s+(?=[\u4e00-\u9fff])','',original)
+        missing_numbers=numbers(original)-numbers(page.get_text())
+        if missing_numbers:
+            raise ValueError('图片缺少原概览数值: '+','.join(sorted(missing_numbers)))
+        pix=page.get_pixmap(matrix=fitz.Matrix(2480/800,3508/1131.6))
         pix.set_dpi(300,300)
         return pix.tobytes('png')
+
+
+def _all_savings_cards(items,paid):
+    # Similar to the existing parser, but never limit the number of uploaded
+    # withdrawal stages to the UI's typical 2 or 3. The renderer will check fit.
+    cards=[];periods=[];missing=[]
+    for name,line in items:
+        if name=='待核对':missing.append(line)
+        elif name=='缴费计划':
+            data=savings_cards([(name,line)],paid)
+            if not data: raise ValueError('缴费信息无法匹配原概览')
+            cards.extend(data[0])
+        elif name=='连续提取' or (name=='提取后余额' and not line.startswith('共提取')):
+            data=savings_cards([(name,line)],paid)
+            if not data: raise ValueError('连续提取信息无法匹配原概览')
+            cards.extend(data[0])
+        elif line.startswith('共提取'):
+            m=re.fullmatch(rf'共提取 ({NUM}) 美元。提取后退保价值为 (\d+) 岁 ({NUM}) 美元，101 岁 ({NUM}) 美元。',line)
+            if not m or not periods: raise ValueError('分阶段领取合计无法匹配原概览')
+            total,age,first,last=m.groups()
+            cards.append(('分段领取','独立方案',periods+[('累计领取',total,'美元')]))
+            cards.append(('领取后余额','退保价值',[(age+' 岁 · 美元',first,''),('101 岁 · 美元',last,'')]))
+            periods=[]
+        elif name.startswith('分阶段'):
+            m=re.fullmatch(rf'(\d+) 至 (\d+) 岁，每年提取 ({NUM}) 美元。',line)
+            if not m: raise ValueError('分阶段领取信息无法匹配原概览')
+            a,b,v=m.groups();periods.append((a+' 至 '+b+' 岁',v,'每年 · 美元'))
+        else:raise ValueError('未知原概览字段')
+    if periods or not cards:raise ValueError('分阶段领取信息不完整')
+    return cards,missing
