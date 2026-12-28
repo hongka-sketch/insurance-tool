@@ -11,7 +11,7 @@ from streamlit.testing.v1 import AppTest
 import estimates
 import reports
 import poster
-from curriculum import COURSES
+from curriculum import KNOWLEDGE
 
 
 class OverviewTests(unittest.TestCase):
@@ -82,11 +82,10 @@ class OverviewTests(unittest.TestCase):
         self.assertEqual(estimates.savings(55,10000)[56],0)
 
     def test_lessons(self):
-        lessons = [l for group in COURSES.values() for l in group]
+        lessons = [l for group in KNOWLEDGE.values() for l in group]
         self.assertEqual(len(set(l[0] for l in lessons)),50)
-        for title,body,case,question,a,b,why in lessons:
-            self.assertNotEqual(a,b)
-            self.assertNotRegex(''.join((title,body,case,question,a,b,why)),
+        for title,body,case,why in lessons:
+            self.assertNotRegex(''.join((title,body,case,why)),
                                 r'@|https?://|\d{8}|[A-Za-z]{3,}|有限公司|先生|女士')
 
     def test_reports(self):
@@ -132,25 +131,25 @@ class OverviewTests(unittest.TestCase):
 
     def test_interface(self):
         app = AppTest.from_file(str(Path('app.py').resolve()), default_timeout=60).run()
-        self.assertEqual(len(app.tabs),5)
-        app.number_input(key="CIP2amt").set_value(120000)
-        app.number_input(key="CIM3amt").set_value(90000).run()
-        self.assertTrue({"3,370.8","4,013.1"} <= {m.value for m in app.metric})
-        for code in reports.NAMES:
+        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "顾问资料"])
+        self.assertEqual(app.tabs[0].selectbox[0].options, app.tabs[1].selectbox[0].options)
+        for code in ("TRST", "CIP2", "CIM3"):
+            if code != "TRST":
+                app.selectbox(key="estimate_type").set_value("一人重疾险").run()
+                app.radio(key="estimate_health_product").set_value(code).run()
+                app.number_input(key=code+"amt").set_value(120000 if code=="CIP2" else 90000).run()
+                self.assertIn("3,370.8" if code=="CIP2" else "4,013.1", [m.value for m in app.metric])
             with patch.object(reports, "word", wraps=reports.word) as build:
                 app.button(key=code).click().run()
                 if code in ("CIP2","CIM3"):
                     self.assertIsNone(build.call_args.args[4])
             self.assertFalse(app.exception or app.error)
             self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","A4 PNG"])
-        app.button(key="start从家庭责任算缺口").click().run()
-        app.button(key="answer0-1").click().run()
-        self.assertFalse(app.session_state["results"]["从家庭责任算缺口"])
-        app.button(key="answer0-0").click().run()
-        self.assertTrue(app.session_state["results"]["从家庭责任算缺口"])
+        app.radio(key="estimate_health_product").set_value("CIP2").run()
         app.selectbox(key="CIP2smoke").select("吸烟").run()
         self.assertNotIn("CIP2",[b.key for b in app.button])
         self.assertFalse(app.exception)
+
 
 
 if __name__ == '__main__':

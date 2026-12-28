@@ -1,96 +1,112 @@
 import streamlit as st
 
-from curriculum import COURSES, ANSWER_INDEX, PRACTICAL, UNIT_OUTCOMES, CAPSTONES
+from curriculum import KNOWLEDGE, SCENARIOS, OBJECTIONS, PRODUCT_REFERENCE
 
-LESSONS = {lesson[0]: (topic, lesson) for topic, group in COURSES.items() for lesson in group}
-PATHS = ("家庭与保障", "健康与理赔", "储蓄与投资", "服务与专业")
-BREAKS = (0, 2, 5, 9, 12)
+MODES = ("客户场景与话术", "常见客户疑问", "产品速查", "保险知识", "服务与交付清单", "参考计算器")
 
 
-def choose(title):
-    st.session_state['lesson'] = title
-    st.session_state.pop('response', None)
+def paragraphs(label, text):
+    st.markdown("**"+label+"**")
+    st.write(text)
 
 
-def answer(title, option):
-    results = st.session_state['results']
-    results[title] = option == LESSONS[title][1][4 + ANSWER_INDEX[title]]
-    st.session_state['response'] = option
+def bullets(items):
+    st.markdown("\n".join("- "+item for item in items))
 
 
-def index(results):
-    query = st.text_input('搜索课程、案例和概念',placeholder='例如　自付额、红利、提取、除外、受益人')
-    if query.strip():
-        matches = [t for t,(topic,lesson) in LESSONS.items() if query.strip() in topic + ''.join(lesson) + ''.join(PRACTICAL[t])]
-        st.caption(f"找到 {len(matches)} 课")
-        for title in matches:
-            st.button(title,key='find'+title,on_click=choose,args=(title,))
-        return
-    pending = [t for t in LESSONS if not results.get(t, False)]
-    if pending:
-        title = pending[0]
-        st.button("继续学习 · "+title, key="continue_lesson", on_click=choose, args=(title,), type="primary")
-    else:
-        st.success("全部课程已答对！可进入综合实战检验能否独立处理完整案例。")
-    st.caption("建议按需求分析 → 保险条款 → 现金流与回报 → 方案交付的顺序学习。已有基础可直接搜索主题。")
-    for i, col in enumerate(st.columns(2)):
-        for unit in range(i,4,2):
-            with col.container(border=True):
-                topics = list(COURSES)[BREAKS[unit]:BREAKS[unit+1]]
-                titles = [l[0] for t in topics for l in COURSES[t]]
-                done = sum(results.get(t,False) for t in titles)
-                st.caption(f"学习路径  {unit+1:02}    ·    {done} / {len(titles)}")
-                st.markdown('#### '+PATHS[unit])
-                st.progress(done/len(titles))
-                for topic in topics:
-                    count = sum(results.get(l[0],False) for l in COURSES[topic])
-                    with st.expander(f"{topic}　{count}/{len(COURSES[topic])}"):
-                        st.caption(UNIT_OUTCOMES[topic])
-                        for title,*_ in COURSES[topic]:
-                            tag = '✓' if results.get(title) else '↺' if title in results else '○'
-                            st.button(tag+'　'+title,key='start'+title,on_click=choose,args=(title,))
+def scenario_card(entry):
+    title, tags, opening, prompts, detail, next_step = entry
+    with st.expander(title):
+        st.caption(tags)
+        paragraphs("建议开场", opening)
+        st.markdown("**可继续追问**")
+        bullets(prompts)
+        paragraphs("怎样解释与分析", detail)
+        paragraphs("下一步及注意事项", next_step)
 
 
-def lesson_page(title):
-    topic, (name, body, case, question, first, second, why) = LESSONS[title]
-    order = list(LESSONS)
-    pos = order.index(title)
-    st.button('← 课程目录',on_click=choose,args=(None,))
-    st.caption(f"{topic}　/　第 {pos+1} 课")
-    st.markdown('### '+name)
-    st.caption("学习目标："+UNIT_OUTCOMES[topic])
-    st.markdown("**一、原理与判断方法**")
-    st.write(body)
-    with st.container(border=True):
-        st.markdown("**案例推演**")
-        st.write(case)
-    task, worked = PRACTICAL[title]
-    with st.container(border=True):
-        st.markdown("**二、实操任务（先自己推演）**")
-        st.write(task)
-        with st.expander("查看标准做法与演算"):
-            st.write(worked)
-    st.markdown("**三、知识检验**")
-    st.markdown('**'+question+'**')
-    for i,option in enumerate((first,second)):
-        st.button(('A　','B　')[i]+option,key=f'answer{pos}-{i}',on_click=answer,
-                  args=(title,option),use_container_width=True)
-    selected = st.session_state.get('response')
-    if selected:
-        if selected == (first, second)[ANSWER_INDEX[title]]:
-            st.success('答对了。'+why)
-        else:
-            st.warning('再想一步。正确选项：'+(first, second)[ANSWER_INDEX[title]]+'。'+why+' 已加入错题，答对后自动移出。')
-    left,right = st.columns(2)
-    if pos:
-        left.button('上一课',on_click=choose,args=(order[pos-1],))
-    if pos+1<len(order):
-        right.button('下一课 →',on_click=choose,args=(order[pos+1],))
+def objection_card(entry):
+    title, tags, reply, follow, boundary = entry
+    with st.expander(title):
+        st.caption(tags)
+        paragraphs("建议回应", reply)
+        paragraphs("进一步问清楚", follow)
+        paragraphs("注意边界", boundary)
+
+
+def product_card(entry):
+    title, tags, summary, detail, checks = entry
+    with st.expander(title):
+        st.caption(tags)
+        paragraphs("核心功能及特点", summary)
+        paragraphs("怎样向客户说明", detail)
+        st.markdown("**具体去哪核对**")
+        bullets(checks)
+
+
+def concept_card(entry):
+    title, body, case, why = entry
+    with st.expander(title):
+        paragraphs("概念与做法", body)
+        paragraphs("数字或情境示例", case)
+        paragraphs("判断要点", why)
+
+
+def flatten(value):
+    if isinstance(value, str):
+        return value
+    return " ".join(flatten(item) for item in value)
+
+
+def match(entry, query):
+    haystack = flatten(entry).casefold()
+    return all(term.casefold() in haystack for term in query.split())
+
+
+def preview(entry, query):
+    # Display a short, meaningful excerpt near the first matching text; no raw HTML.
+    terms = query.casefold().split()
+    for field in entry[1:]:
+        for item in (field if isinstance(field, (tuple, list)) else [field]):
+            i = item.casefold().find(terms[0])
+            if i >= 0:
+                snippet = item[max(0,i-16):i+70]
+                return ("…" if i>16 else "")+snippet+("…" if i+70<len(item) else "")
+    return ""
+
+
+def search_index(query):
+    groups = [
+        ("客户场景与话术", SCENARIOS, scenario_card),
+        ("常见客户疑问", OBJECTIONS, objection_card),
+        ("产品速查", PRODUCT_REFERENCE, product_card),
+    ]
+    groups += [(topic, entries, concept_card) for topic, entries in KNOWLEDGE.items()]
+    groups += [("服务与交付清单", CHECKLISTS, checklist_card)]
+    found = [(title, [e for e in entries if match((title,e), query)], card) for title,entries,card in groups]
+    count = sum(len(entries) for _, entries, _ in found)
+    st.caption(f"找到 {count} 项相关资料；点击标题展开详细内容。")
+    for title, entries, card in found:
+        if entries:
+            st.markdown("#### "+title)
+            for entry in entries:
+                excerpt = preview(entry,query)
+                if excerpt:
+                    st.caption(excerpt)
+                card(entry)
+    if not count:
+        st.info("没有命中。可以试试较短的关键词，例如：红利、自付、病房、提取、赔付、受益人。")
+
+
+def checklist_card(entry):
+    title, items = entry
+    with st.expander(title):
+        bullets(items)
 
 
 def practice():
-    st.caption("均为虚构情境，金额使用同一单位。修改数字后，观察结果怎样变化。")
-    mode=st.selectbox("选择练习",["家庭保障缺口","医疗账单分摊","红利实现比例","提取与结余","汇率变化"])
+    st.caption("用于沟通时的简化参考计算，金额使用同一单位，不代替正式计划书或条款。")
+    mode=st.selectbox("选择参考计算",["家庭保障缺口","医疗账单分摊","红利实现比例","提取与结余","汇率变化"])
     def amount(label, default):
         return st.number_input(label,min_value=0,value=default,step=100,key=mode+label)
     if mode=="家庭保障缺口":
@@ -102,7 +118,7 @@ def practice():
         total=debt+gap*years+goal
         st.metric("估算缺口",f"{max(0,total-funds):,}")
         st.progress(min(funds/max(total,1),1.0),text=f"现有资源 {funds:,}  /  简化需求 {total:,}")
-        st.caption("假设债务一次结清，未计通胀与利息。试着把覆盖期增加两年。")
+        st.caption("假设债务一次结清，未计通胀与利息。结果可随供款条件调整。")
     elif mode=="医疗账单分摊":
         bill=amount("账单总额",60000)
         outside=amount("不合资格及超限部分",8000)
@@ -123,7 +139,7 @@ def practice():
             st.metric("简化实现比例",f"{actual/original:.1%}")
         else:
             st.info("分母为零，比例无定义。")
-        st.caption("练习只比较同一笔非保证金额。实际披露可能按整组保单计算。")
+        st.caption("计算只比较同一笔非保证金额。实际披露可能按整组保单计算。")
     elif mode=="提取与结余":
         start,end=st.slider("提取年龄区间（含首尾）",1,100,(61,85))
         draw=amount("每年领取",12000)
@@ -140,48 +156,6 @@ def practice():
 
 
 
-def capstones():
-    st.subheader("综合实战")
-    st.caption("先完整阅读虚构客户情境，逐项判断，然后提交。练习目标是能独立完成顾问交付，而非只记产品卖点。")
-    selected = st.selectbox("选择实战情境", [case[0] for case in CAPSTONES], key="learning_case")
-    idx = [case[0] for case in CAPSTONES].index(selected)
-    _, scenario, questions, objective = CAPSTONES[idx]
-    st.write(scenario)
-    st.info(objective)
-    submissions = st.session_state.setdefault("case_submissions", {})
-    with st.form(key=f"case_form_{idx}"):
-        choices = [
-            st.radio(question, options, index=None, key=f"case_{idx}_{j}")
-            for j, (question, options, correct, why) in enumerate(questions)
-        ]
-        submitted = st.form_submit_button("提交并查看解析")
-    if submitted:
-        if any(choice is None for choice in choices):
-            st.warning("请先完成所有问题。")
-        else:
-            submissions[idx] = tuple(choices)
-    if idx in submissions:
-        recorded = submissions[idx]
-        score = sum(ans == q[1][q[2]] for ans, q in zip(recorded, questions))
-        st.metric("本次实战得分", f"{score} / {len(questions)}")
-        for answer, (question, options, correct, why) in zip(recorded, questions):
-            if answer == options[correct]:
-                st.success("答对："+question+"\n\n"+why)
-            else:
-                st.warning("待复习："+question+"\n\n正确判断："+options[correct]+"。"+why)
-        st.caption("可修改选项并再次提交；只保留本会话最近一次成绩。")
-    st.caption(f"已完成 {len(submissions)} / {len(CAPSTONES)} 个综合情境。")
-
-
-def checklist():
-    st.subheader("顾问实务工具箱")
-    st.caption("以下是可以照着执行的工作清单。只作学习演练，不在这里填写客户资料。")
-    for title, items in CHECKLISTS:
-        with st.expander(title):
-            for item in items:
-                st.markdown("- "+item)
-
-
 CHECKLISTS = [
     ("初谈及家庭需求", ("确定目标、期限、币种；区分不可延迟与可调整目标。","按事件核对债务、生活费缺口、已有保障与可动用资产，防止重复计算。","检查现金流、未来缴费能力、利率／通胀或收入变化情景；记下未核实事项。","请客户复述核心目标和风险，并约定下一次沟通日期。")),
     ("医疗与重疾说明", ("核对正式条款版本、年龄、性别、吸烟状况、保障期限及基本保额。","按定义、等待／存活／间隔期、组别与上限核查；区分保证与可变保障。","医疗费用逐项核查不合资格费用、项目限额、剩余自付额及共同分担。","明确直付、预授权和最终理赔之间区别；不可把申请等同于获批。")),
@@ -190,31 +164,34 @@ CHECKLISTS = [
     ("年度回顾及职业实践", ("复核家庭变化、资金用途、现存保障、受益及授权安排。","换保前评估退保损失、保障中断、重核保和旧权益。","核实资格、培训、利益冲突和活动有效期；拒绝用奖励替代客户利益。","对外分享采用虚构例子，移除身份资料与内部材料；按具体错误复盘。")),
 ]
 
+
 def show():
-    st.subheader("顾问研习室 · 从知识到交付")
-    results = st.session_state.setdefault('results',{})
-    mistakes = [t for t,v in results.items() if not v]
-    passed = sum(results.values())
-    for col,(name,val) in zip(st.columns(3),[("已答对",f"{passed} / {len(LESSONS)}"),("待复习",len(mistakes)),("未练习",len(LESSONS)-len(results))]):
-        col.metric(name,val)
-    st.progress(passed/len(LESSONS))
-    st.caption(f"12 个单元 · {len(LESSONS)} 堂课 · 50 项实操任务 · {len(CAPSTONES)} 个综合情境。学习进度仅保存在当前会话，刷新或断开可能重置。")
-    page = st.radio('学习方式',['课程地图','综合实战','错题复习','数字实验室','实务工具箱'],horizontal=True,
-                    on_change=choose,args=(None,))
-    current = st.session_state.get('lesson')
-    if current:
-        lesson_page(current)
-    elif page=='综合实战':
-        capstones()
-    elif page=='实务工具箱':
-        checklist()
-    elif page=='数字实验室':
-        practice()
-    elif page=='错题复习':
-        if not mistakes:
-            st.info('暂无错题。可在课程地图中选择一课作答。')
-        for title in mistakes:
-            st.button('重练 · '+title,on_click=choose,args=(title,))
+    st.subheader("顾问随手查")
+    st.caption("客户问什么就查什么：查产品、找沟通说法、核对条款与服务流程。内容今后会逐步完善。")
+    query = st.text_input("全库搜索", placeholder="例如：自付额、分红实现率、换保、理赔", key="advisor_search")
+    if query.strip():
+        search_index(query.strip())
     else:
-        index(results)
-    st.caption("仅供学习。案例均为虚构或重写，不提供个案诊断、核保、理赔、法律或税务结论。")
+        mode = st.selectbox("选择想查询的资料", MODES, key="advisor_mode")
+        if mode == MODES[0]:
+            st.info("按客户的实际情况选择，展开查看开场、追问、解释及下一步。")
+            for entry in SCENARIOS:
+                scenario_card(entry)
+        elif mode == MODES[1]:
+            st.caption("客户常问的问题及参考答法。请先理解客户真实需求，再用自己的话说明。")
+            for entry in OBJECTIONS:
+                objection_card(entry)
+        elif mode == MODES[2]:
+            st.warning("这里帮助定位关键功能与查阅方向；所列版本示例并非当前正式报价或理赔承诺。销售前须核对最新正式文件。")
+            for entry in PRODUCT_REFERENCE:
+                product_card(entry)
+        elif mode == MODES[3]:
+            topic = st.selectbox("知识主题", tuple(KNOWLEDGE), key="advisor_topic")
+            for entry in KNOWLEDGE[topic]:
+                concept_card(entry)
+        elif mode == MODES[4]:
+            for entry in CHECKLISTS:
+                checklist_card(entry)
+        else:
+            practice()
+    st.caption("仅供顾问理解、沟通与查阅。具体保障、费用、条件及办理结果以适用正式文件或专业书面答复为准。")

@@ -65,25 +65,43 @@ def show_savings(v, key, source, template='savings1.docx', stages=(), html=False
     export(key, 'TRST', v, [person], source, template, stages, html, uploaded)
 
 
-def health(product):
+def health(product, count=1):
     st.subheader(reports.NAMES[product])
-    st.caption("美元 · 中国内地 · 标准新单 · 单人概览 · 年保费不含征费")
+    st.caption(f"美元 · 中国内地 · 标准新单 · {count} 人概览 · 年保费不含征费")
     detail = ("20 年缴可试算 8 万至 20 万美元，超过 10 万的部分按分段费率计算。不同缴费期的红利不能套用。"
               if product=='CIM3' else "20 年缴可按比例试算 8 万至 15 万美元。超过 15 万的折扣起点未确认，保单转换不适用。")
     st.warning(detail + " 目前试算算法尚未完善，仅支持已经核实的条件，今后会逐步完善。以下范围是本工具的试算范围，不是保险公司的投保限制。保障含非保证红利，实际金额可能更低，请按正式建议书核对。")
     st.caption("每项旁的问号说明填写方法和用途。可输入范围不等于可自动试算范围；超出有效范围时，请按正式建议书手填。")
+    entries = []
+    for i in range(count):
+        with st.container(border=True):
+            st.markdown(f"**第 {i+1} 人 · 受保人条件**")
+            person_key = product if i == 0 else f"{product}-person{i+1}-"
+            entries.append(health_entry(product, person_key))
+    if any(entry is None for entry in entries):
+        st.info("请补齐每位受保人的有效金额后生成多人概览。")
+        return
+    if count > 1:
+        st.caption("各人保单独立试算，概览汇总用于对照；年龄与保障金额分别列示。")
+        x, y = st.columns(2)
+        x.metric("合计每年保费（美元）", reports.fmt(sum(entry[5] for entry in entries)))
+        y.metric("合计累计保费（美元）", reports.fmt(sum(entry[5]*entry[3] for entry in entries)))
+    show_health(product, entries, product, None)
+
+
+def health_entry(product, person_key):
     left, mid, right = st.columns(3)
-    age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=product+'age', help="填写计划书的 ANB（下一次生日年龄），用于确定保费和保障演示。可输入 1–65 岁；当前自动试算只支持下方列出的年龄与其他条件组合。")
-    sex = mid.selectbox("性别", ["男","女"], key=product+'sex', help="按受保人在计划书中的性别选择男或女；同年龄保费可能不同，不能套用另一性别的费率。")
-    smoke = right.selectbox("吸烟状态", ["不吸烟","吸烟"], key=product+'smoke', help="按正式建议书中的吸烟分类选择。吸烟会影响保费，当前仅支持少数已核实的完整条件；其余组合须手填，今后会逐步完善。")=='吸烟'
+    age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=person_key+'age', help="填写计划书的 ANB（下一次生日年龄），用于确定保费和保障演示。可输入 1–65 岁；当前自动试算只支持下方列出的年龄与其他条件组合。")
+    sex = mid.selectbox("性别", ["男","女"], key=person_key+'sex', help="按受保人在计划书中的性别选择男或女；同年龄保费可能不同，不能套用另一性别的费率。")
+    smoke = right.selectbox("吸烟状态", ["不吸烟","吸烟"], key=person_key+'smoke', help="按正式建议书中的吸烟分类选择。吸烟会影响保费，当前仅支持少数已核实的完整条件；其余组合须手填，今后会逐步完善。")=='吸烟'
     left, right = st.columns(2)
-    term = left.selectbox("缴费年期", [10,15,20,25], index=2, key=product+'term', help="选择实际缴费年数（10、15、20 或 25 年），不是保障年期。年期影响年保费和保障演示；20 年缴支持范围较广，其他年期须符合下方有效条件。")
-    amount = right.number_input("初始基本保额（美元）", 1, 100000000, 100000, key=product+'amt', help=f"填写正式建议书的基本保额（美元，而非万或连同附加保障），用于计算保费、保障金额。界面可输入 1–100,000,000；目前 20 年缴非吸烟一般试算区间是 80,000–{150000 if product=='CIP2' else 200000:,} 美元，仍需同龄同性别条件，其他仅限下方可用组合。")
-    extra = st.checkbox("演示前 10 年附加 50% 保障（请按建议书核对）", key=product+'extra', value=True, help="正式建议书确有前 10 年额外 50% 保障才勾选；影响早期保障演示，不是基本保额或额外收费。56 岁及以上取消勾选须按实际建议书核对，未覆盖时请手填。")
+    term = left.selectbox("缴费年期", [10,15,20,25], index=2, key=person_key+'term', help="选择实际缴费年数（10、15、20 或 25 年），不是保障年期。年期影响年保费和保障演示；20 年缴支持范围较广，其他年期须符合下方有效条件。")
+    amount = right.number_input("初始基本保额（美元）", 1, 100000000, 100000, key=person_key+'amt', help=f"填写正式建议书的基本保额（美元，而非万或连同附加保障），用于计算保费、保障金额。界面可输入 1–100,000,000；目前 20 年缴非吸烟一般试算区间是 80,000–{150000 if product=='CIP2' else 200000:,} 美元，仍需同龄同性别条件，其他仅限下方可用组合。")
+    extra = st.checkbox("演示前 10 年附加 50% 保障（请按建议书核对）", key=person_key+'extra', value=True, help="正式建议书确有前 10 年额外 50% 保障才勾选；影响早期保障演示，不是基本保额或额外收费。56 岁及以上取消勾选须按实际建议书核对，未覆盖时请手填。")
     premium, points = estimates.health(product, age, sex, term, amount, smoke, extra)
     if age >= 56 and not extra and not estimates.observed_health(product,age,sex,term,amount,smoke,extra):
         points = [None]*4
-    prefix = f"{product}-{age}-{sex}-{term}-{amount}-{smoke}-{extra}"
+    prefix = f"{person_key}-{age}-{sex}-{term}-{amount}-{smoke}-{extra}"
     # Show live coverage from the same calculator used above; not a promise of insurer eligibility.
     with st.expander("当前有效条件（按所选性别、吸烟状态和缴费年期）", expanded=True):
         rate_ages = set()
@@ -107,7 +125,7 @@ def health(product):
         if not rate_ages and not exact_options:
             st.write('所选性别、吸烟状态与年期暂无可自动试算的条件。')
         st.write('当前填写组合：'+('年保费与四个年龄的保障金额均可自动试算。' if premium is not None and None not in points else '仍有金额无法可靠试算，请按正式建议书补填。') )
-    override = st.checkbox("按正式建议书修改金额", key=product+'manual', help="勾选后可直接填写或修正下方年保费与四个年龄保障金额；用于未覆盖的情况或纠正试算误差，不会改变原试算算法。")
+    override = st.checkbox("按正式建议书修改金额", key=person_key+'manual', help="勾选后可直接填写或修正下方年保费与四个年龄保障金额；用于未覆盖的情况或纠正试算误差，不会改变原试算算法。")
     if premium is not None and not override and None not in points:
         exact = estimates.observed_health(product,age,sex,term,amount,smoke,extra) is not None or f"{age}-{term}-{sex}-{amount}" in estimates.DATA[product]["rates"]
         st.caption("年保费取自相同条件的历史费率。" if exact else "年保费按相同年龄、性别的历史费率折算，非正式报价。")
@@ -122,10 +140,10 @@ def health(product):
     st.metric("年保费（美元）", reports.fmt(premium))
     for col, a, value in zip(st.columns(4), estimates.AGES[1:], points):
         col.metric(f"{a} 岁演示", reports.fmt(value))
-    show_health(product, [(age,sex,smoke,term,amount,premium,points,extra)], product, None)
+    return age,sex,smoke,term,amount,premium,points,extra
 
 
-def savings():
+def savings(prefer_staged=False):
     st.subheader("信守明天")
     st.caption("美元 · 中国内地 · 5 年缴 · 普通年缴，不含预缴优惠")
     st.warning("目前试算算法尚未完善，今后会逐步完善。当前自动试算有效范围：投保翌年岁 1–64 岁、年缴 5,000–100,000 美元、缴费 5 年；提取从第 6 个保单年度末起、最迟至 101 岁。这是工具的试算限制，不是保险公司的投保限制。演示含非保证收益，正式投保请核对建议书。")
@@ -149,7 +167,7 @@ def savings():
             col.metric(f"{target} 岁", reports.fmt(value))
         v['ijklm'[estimates.AGES.index(target)]] = value
     stages = []
-    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], index=1, horizontal=True, help="不提取：只看保单价值；连续提取：每年领取相同金额；分阶段：2 或 3 个不重叠阶段，各段领取金额可不同。不同安排直接影响剩余价值。")
+    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], index=2 if prefer_staged else 1, key="estimate_draw_mode_staged" if prefer_staged else "estimate_draw_mode", horizontal=True, help="不提取：只看保单价值；连续提取：每年领取相同金额；分阶段：2 或 3 个不重叠阶段，各段领取金额可不同。不同安排直接影响剩余价值。")
     source = "不提取金额为历史估算或手填"
     if mode != "不提取":
         st.caption("提取在保单年度末发生，起止年龄都算在内。各项均以美元计。")
@@ -249,6 +267,9 @@ def savings():
     show_savings(v,'TRST',source,stages=stages)
 
 
+TEMPLATE_CHOICES = ["储蓄险", "储蓄险添加", "一人重疾险", "二人重疾险", "三人重疾险", "四人重疾险"]
+
+
 def upload():
     st.warning("新产品推出后，请立即通知开发者更新计划书解析。生成概览时，仅将已核对的匿名计划书数值录入样本库，不保存原始PDF或身份资料。")
     choice = st.selectbox("原模板", ["储蓄险","储蓄险添加","一人重疾险","二人重疾险","三人重疾险","四人重疾险"])
@@ -274,13 +295,18 @@ def upload():
 
 st.set_page_config(page_title="保险计划书工具", layout="centered")
 st.title("保险计划书工具")
-tabs = st.tabs(["上传计划书", "储蓄险", "单次保", "多次保", "顾问学习"])
+tabs = st.tabs(["上传计划书", "免上传计划书", "顾问资料"])
 with tabs[0]:
     upload()
 with tabs[1]:
-    savings()
-for tab, code in zip(tabs[2:4], ("CIP2","CIM3")):
-    with tab:
-        health(code)
-with tabs[4]:
+    st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 A4 图片；未覆盖金额可按正式建议书手填。")
+    choice = st.selectbox("原模板", TEMPLATE_CHOICES, key="estimate_type",
+                         help="与上传计划书的模板选择一致。储蓄险支持不提取及连续、分阶段提取；重疾险支持一至四人，每人独立填写。")
+    if "储蓄" in choice:
+        savings(prefer_staged="添加" in choice)
+    else:
+        product = st.radio("产品", ["CIP2","CIM3"], format_func=reports.NAMES.get, horizontal=True,
+                           key="estimate_health_product", help="按原计划对应的具体产品选择：危疾守护宝（单次保）、诚保一生（多次保）。")
+        health(product, "一二三四".index(choice[0])+1)
+with tabs[2]:
     learning.show()

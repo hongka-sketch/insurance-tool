@@ -2,7 +2,11 @@
 import unittest
 from pathlib import Path
 from streamlit.testing.v1 import AppTest
-from curriculum import ANSWER_INDEX, PRACTICAL, CAPSTONES, COURSES
+from curriculum import KNOWLEDGE, SCENARIOS, OBJECTIONS, PRODUCT_REFERENCE
+from learning import MODES, CHECKLISTS
+import samples
+import reports
+from unittest.mock import patch
 
 class GuidanceTests(unittest.TestCase):
     def test_guidance_and_coverage(self):
@@ -15,8 +19,9 @@ class GuidanceTests(unittest.TestCase):
             self.assertFalse(app.exception)
         def pick(index, kind, label):
             return next(w for w in getattr(app.tabs[index], kind) if w.label == label)
-        for i in (1, 2, 3):
-            check(i)
+        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "顾问资料"])
+        self.assertEqual(app.tabs[0].selectbox[0].options, app.tabs[1].selectbox[0].options)
+        check(1)
         pick(1, "radio", "提取金额").set_value("指定每年金额").run()
         check(1)
         pick(1, "number_input", "每年提取（美元）").set_value(4000).run()
@@ -27,30 +32,54 @@ class GuidanceTests(unittest.TestCase):
         pick(1, "checkbox", "固定前面各阶段，自动反推最后阶段的年提取额").check().run()
         pick(1, "checkbox", "按建议书修改退保价值").check().run()
         check(1)
-        for i, code in ((2, "CIP2"), (3, "CIM3")):
+        app.selectbox(key="estimate_type").set_value("一人重疾险").run()
+        for code in ("CIP2", "CIM3"):
+            i = 1
+            app.radio(key="estimate_health_product").set_value(code).run()
             app.selectbox(key=code+"smoke").set_value("吸烟").run()
             check(i)
             self.assertTrue(any("仍有金额无法可靠试算" in w.value for w in app.tabs[i].markdown))
-            app.number_input(key=code+"age").set_value(31 if i==2 else 47)
-            app.number_input(key=code+"amt").set_value(100000 if i==2 else 150000).run()
+            app.number_input(key=code+"age").set_value(31 if code=="CIP2" else 47)
+            app.number_input(key=code+"amt").set_value(100000 if code=="CIP2" else 150000).run()
             self.assertTrue(any("均可自动试算" in w.value for w in app.tabs[i].markdown))
-            self.assertIn("2,876" if i==2 else "11,455.5", [x.value for x in app.tabs[i].metric])
+            self.assertIn("2,876" if code=="CIP2" else "11,455.5", [x.value for x in app.tabs[i].metric])
             app.checkbox(key=code+"manual").check().run()
             check(i)
 
-    def test_curriculum_and_answers(self):
-        names = {lesson[0] for group in COURSES.values() for lesson in group}
-        self.assertEqual(names, set(ANSWER_INDEX))
-        self.assertEqual(names, set(PRACTICAL))
-        self.assertEqual(len(names), 50)
-        self.assertEqual(len(CAPSTONES), 6)
-        self.assertEqual(set(ANSWER_INDEX.values()), {0,1})
-        self.assertTrue(all(0 <= correct < len(options) and why for _,_,questions,_ in CAPSTONES
-                            for _,options,correct,why in questions))
+    def test_multilife_estimates_do_not_write_samples(self):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
-        app.button(key="start从家庭责任算缺口").click().run()
-        app.button(key="answer0-1").click().run()
-        self.assertFalse(app.session_state["results"]["从家庭责任算缺口"])
-        app.button(key="answer0-0").click().run()
-        self.assertTrue(app.session_state["results"]["从家庭责任算缺口"])
+        for count, label, template in ((2,"二人重疾险","two"), (3,"三人重疾险","three"), (4,"四人重疾险","four")):
+            app.selectbox(key="estimate_type").set_value(label).run()
+            for code in ("CIP2","CIM3"):
+                app.radio(key="estimate_health_product").set_value(code).run()
+                app.number_input(key=code+"amt").set_value(100000)
+                for n in range(2,count+1):
+                    app.number_input(key=f"{code}-person{n}-amt").set_value(150000 if n%2==0 else 100000)
+                app.run()
+                self.assertFalse(app.exception or app.error)
+                self.assertEqual(len([w for w in app.tabs[1].number_input if w.label=="初始基本保额（美元）"]),count)
+                with patch.object(samples,"save") as save, patch.object(reports,"word",wraps=reports.word) as build, patch.object(reports,"pdf",return_value=b"synthetic-test-only"):
+                    app.button(key=code).click().run()
+                    self.assertFalse(app.exception or app.error)
+                    self.assertEqual(build.call_args.args[0], template+("1" if code=="CIP2" else "2")+".docx")
+                    self.assertEqual(len(build.call_args.args[3]),count)
+                    save.assert_not_called()
+                    self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","A4 PNG"])
+
+    def test_adviser_reference(self):
+        self.assertEqual(sum(map(len, KNOWLEDGE.values())),50)
+        self.assertGreaterEqual(len(SCENARIOS),13)
+        self.assertGreaterEqual(len(OBJECTIONS),20)
+        self.assertGreaterEqual(len(PRODUCT_REFERENCE),11)
+        self.assertEqual(len(CHECKLISTS),5)
+        app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
+        for mode in MODES:
+            app.selectbox(key="advisor_mode").set_value(mode).run()
+            self.assertFalse(app.exception or app.error)
+        app.text_input(key="advisor_search").set_value("自付").run()
+        self.assertTrue(any("找到 " in c.value and "項" not in c.value and not "找到 0" in c.value for c in app.tabs[2].caption))
+        self.assertTrue(len(app.tabs[2].expander)>0)
+        self.assertFalse(any("答题" in x.label or "考试" in x.label for x in app.tabs[2].button))
+        app.text_input(key="advisor_search").set_value("ZZZZZno_results").run()
+        self.assertTrue(any("没有命中" in x.value for x in app.tabs[2].info))
         self.assertFalse(app.exception)
