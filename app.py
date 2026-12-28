@@ -70,28 +70,51 @@ def health(product):
     st.caption("美元 · 中国内地 · 标准新单 · 单人概览 · 年保费不含征费")
     detail = ("20 年缴可试算 8 万至 20 万美元，超过 10 万的部分按分段费率计算。不同缴费期的红利不能套用。"
               if product=='CIM3' else "20 年缴可按比例试算 8 万至 15 万美元。超过 15 万的折扣起点未确认，保单转换不适用。")
-    st.warning(detail + " 限已有同龄、同性别费率。其他年期或区间只查已有年费，吸烟者仅查完全一致的已验证历史样本，不作外推。"
-               "8 万至 10 万的对照样本较少。保障按同龄、同缴费期折算，含非保证红利，取整可能有尾差，实际金额可能更低。请按正式建议书核对。")
+    st.warning(detail + " 目前试算算法尚未完善，仅支持已经核实的条件，今后会逐步完善。以下范围是本工具的试算范围，不是保险公司的投保限制。保障含非保证红利，实际金额可能更低，请按正式建议书核对。")
+    st.caption("每项旁的问号说明填写方法和用途。可输入范围不等于可自动试算范围；超出有效范围时，请按正式建议书手填。")
     left, mid, right = st.columns(3)
-    age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=product+'age')
-    sex = mid.selectbox("性别", ["男","女"], key=product+'sex')
-    smoke = right.selectbox("吸烟状态", ["不吸烟","吸烟"], key=product+'smoke')=='吸烟'
+    age = left.number_input("投保翌年岁（ANB）", 1, 65, 40, key=product+'age', help="填写计划书的 ANB（下一次生日年龄），用于确定保费和保障演示。可输入 1–65 岁；当前自动试算只支持下方列出的年龄与其他条件组合。")
+    sex = mid.selectbox("性别", ["男","女"], key=product+'sex', help="按受保人在计划书中的性别选择男或女；同年龄保费可能不同，不能套用另一性别的费率。")
+    smoke = right.selectbox("吸烟状态", ["不吸烟","吸烟"], key=product+'smoke', help="按正式建议书中的吸烟分类选择。吸烟会影响保费，当前仅支持少数已核实的完整条件；其余组合须手填，今后会逐步完善。")=='吸烟'
     left, right = st.columns(2)
-    term = left.selectbox("缴费年期", [10,15,20,25], index=2, key=product+'term')
-    amount = right.number_input("初始基本保额（美元）", 1, 100000000, 100000, key=product+'amt')
-    extra = st.checkbox("演示前 10 年附加 50% 保障（请按建议书核对）", key=product+'extra', value=True)
+    term = left.selectbox("缴费年期", [10,15,20,25], index=2, key=product+'term', help="选择实际缴费年数（10、15、20 或 25 年），不是保障年期。年期影响年保费和保障演示；20 年缴支持范围较广，其他年期须符合下方有效条件。")
+    amount = right.number_input("初始基本保额（美元）", 1, 100000000, 100000, key=product+'amt', help=f"填写正式建议书的基本保额（美元，而非万或连同附加保障），用于计算保费、保障金额。界面可输入 1–100,000,000；目前 20 年缴非吸烟一般试算区间是 80,000–{150000 if product=='CIP2' else 200000:,} 美元，仍需同龄同性别条件，其他仅限下方可用组合。")
+    extra = st.checkbox("演示前 10 年附加 50% 保障（请按建议书核对）", key=product+'extra', value=True, help="正式建议书确有前 10 年额外 50% 保障才勾选；影响早期保障演示，不是基本保额或额外收费。56 岁及以上取消勾选须按实际建议书核对，未覆盖时请手填。")
     premium, points = estimates.health(product, age, sex, term, amount, smoke, extra)
     if age >= 56 and not extra and not estimates.observed_health(product,age,sex,term,amount,smoke,extra):
         points = [None]*4
     prefix = f"{product}-{age}-{sex}-{term}-{amount}-{smoke}-{extra}"
-    override = st.checkbox("按正式建议书修改金额", key=product+'manual')
+    # Show live coverage from the same calculator used above; not a promise of insurer eligibility.
+    with st.expander("当前有效条件（按所选性别、吸烟状态和缴费年期）", expanded=True):
+        rate_ages = set()
+        if not smoke:
+            rate_ages = {int(k.split('-')[0]) for k in estimates.DATA[product]['rates'] if k.split('-')[1:3]==[str(term),sex]}
+        exact_options = []
+        for k in estimates.HEALTH_OBSERVATIONS.get(product,{}):
+            aa,tt,ss,bb,sm,ex=k.split('-')
+            if (tt,ss,sm,ex)==(str(term),sex,str(int(smoke)),str(int(extra))):
+                exact_options.append((int(aa),int(bb)))
+        if rate_ages:
+            st.write('可查年保费的年龄：'+'、'.join(map(str,sorted(rate_ages)))+' 岁。')
+            exact_amounts = sorted(int(k.split('-')[3]) for k in estimates.DATA[product]['rates'] if k.startswith(f'{age}-{term}-{sex}-'))
+            auto_range = term==20 and any(estimates.DATA[product]['rates'].get(f'{age}-{term}-{sex}-{n}') for n in (100000,150000))
+            if auto_range:
+                st.write(f'所选年龄的年保费一般试算范围：80,000–{150000 if product=="CIP2" else 200000:,} 美元。')
+            if exact_amounts:
+                st.write('所选年龄另可查询的保额：'+'、'.join(f'{n:,}' for n in exact_amounts)+' 美元。')
+        if exact_options:
+            st.write('其他已支持的完整组合：'+'；'.join(f'{aa} 岁、{bb:,} 美元' for aa,bb in sorted(exact_options))+'。')
+        if not rate_ages and not exact_options:
+            st.write('所选性别、吸烟状态与年期暂无可自动试算的条件。')
+        st.write('当前填写组合：'+('年保费与四个年龄的保障金额均可自动试算。' if premium is not None and None not in points else '仍有金额无法可靠试算，请按正式建议书补填。') )
+    override = st.checkbox("按正式建议书修改金额", key=product+'manual', help="勾选后可直接填写或修正下方年保费与四个年龄保障金额；用于未覆盖的情况或纠正试算误差，不会改变原试算算法。")
     if premium is not None and not override and None not in points:
         exact = estimates.observed_health(product,age,sex,term,amount,smoke,extra) is not None or f"{age}-{term}-{sex}-{amount}" in estimates.DATA[product]["rates"]
         st.caption("年保费取自相同条件的历史费率。" if exact else "年保费按相同年龄、性别的历史费率折算，非正式报价。")
     if override or premium is None or None in points:
         st.caption("空白表示没有可靠数据，请照正式建议书输入。已有数字可修改，手填金额不会自动核验。")
-        premium = st.number_input("年保费（美元）", 0.01, 100000000.0, premium, key=prefix)
-        points = [col.number_input(f"{a} 岁保障（美元）", 0, 10**12, value, key=prefix+str(a))
+        premium = st.number_input("年保费（美元）", 0.01, 100000000.0, premium, key=prefix, help="填写正式建议书每年应缴保费（不含征费，不填累计保费），用于概览和累计保费计算。手填范围 0.01–100,000,000 美元，不代表自动试算范围。")
+        points = [col.number_input(f"{a} 岁保障（美元）", 0, 10**12, value, key=prefix+str(a), help=f"照正式建议书填 {a} 岁对应的保障演示金额（美元），不要填累计保费或其他岁数。用于概览对应年龄。手填范围 0–1,000,000,000,000；当前概览需四项金额均大于 0 才能生成。")
                   for col,a,value in zip(st.columns(4), estimates.AGES[1:], points)]
     if not premium or not all(points):
         st.info("补全年保费及四个年龄的金额后可生成。")
@@ -105,65 +128,66 @@ def health(product):
 def savings():
     st.subheader("信守明天")
     st.caption("美元 · 中国内地 · 5 年缴 · 普通年缴，不含预缴优惠")
-    st.warning("历史演示试算，非保证收益。限年缴 5,000–100,000 美元、缴费 5 年。第 6 个保单年度末起可试算提取。版本、红利、限额与取整可能改变结果，正式投保请核对建议书。")
+    st.warning("目前试算算法尚未完善，今后会逐步完善。当前自动试算有效范围：投保翌年岁 1–64 岁、年缴 5,000–100,000 美元、缴费 5 年；提取从第 6 个保单年度末起、最迟至 101 岁。这是工具的试算限制，不是保险公司的投保限制。演示含非保证收益，正式投保请核对建议书。")
+    st.caption("每项旁的问号说明填写方法、用途与范围。可输入范围大于可自动试算范围时，可按正式建议书手填。")
     a,b = st.columns(2)
-    age = a.number_input("投保翌年岁（ANB）", 1, 64, 40)
-    annual = b.number_input("每年保费（美元）", 1, 10000000, 10000)
+    age = a.number_input("投保翌年岁（ANB）", 1, 64, 40, help="填写计划书的 ANB（下一次生日年龄），用于确定保单年度和各年龄的演示价值。当前支持 1–64 岁，不是保险公司投保年龄限制。")
+    annual = b.number_input("每年保费（美元）", 1, 10000000, 10000, help="填每年应缴金额而不是五年总保费，单位美元。可输入 1–10,000,000 美元；目前自动试算仅 5,000–100,000 美元、5 年缴，范围外须手填。")
     v = dict(a=age,b=annual,c=5)
     base = estimates.savings(age,annual)
     prefix = f"trst-{age}-{annual}-"
     st.markdown("#### 不提取时的退保价值")
-    override = st.checkbox("按建议书修改退保价值")
+    override = st.checkbox("按建议书修改退保价值", help="勾选后可将不提取情况下的各年龄退保价值改为正式建议书金额，适用于算法尚未覆盖或需要核对的情况。")
     for col, (target, value) in zip(st.columns(len(base)), base.items()):
         if value is None and not override and 5000 <= annual <= 100000:
             col.caption(f"{target} 岁未覆盖")
             v['ijklm'[estimates.AGES.index(target)]] = None
             continue
         if override or value is None:
-            value = col.number_input(f"{target} 岁（美元）",0,10**12,value,key=prefix+str(target))
+            value = col.number_input(f"{target} 岁（美元）",0,10**12,value,key=prefix+str(target), help=f"填正式建议书不提取方案中 {target} 岁的总退保价值（美元，含保证及非保证部分），用于概览该年龄余额。手填范围 0–1,000,000,000,000，须核对原件。")
         else:
             col.metric(f"{target} 岁", reports.fmt(value))
         v['ijklm'[estimates.AGES.index(target)]] = value
     stages = []
-    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], index=1, horizontal=True)
+    mode = st.radio("提取安排", ["不提取","连续提取","分阶段提取"], index=1, horizontal=True, help="不提取：只看保单价值；连续提取：每年领取相同金额；分阶段：2 或 3 个不重叠阶段，各段领取金额可不同。不同安排直接影响剩余价值。")
     source = "不提取金额为历史估算或手填"
     if mode != "不提取":
         st.caption("提取在保单年度末发生，起止年龄都算在内。各项均以美元计。")
         with st.expander("试算依据和适用范围"):
-            st.write("模型先从归原红利扣款，不足时减少名义金额。历史样本按每年 1.5% 模拟归原红利，按 6.5% 限制演示现金流，并保留至少 5,000 美元名义金额。名义金额不等于退保价值。")
-            st.write("反推按每年相同金额、末次提取后保留指定余额计算。历史主要覆盖第 6–29 年开始的长期提取。它不是官方最高额度，也不保证可以持续领取。分阶段、短期及很晚开始的方案验证较少。")
+            st.write("提取会影响归原红利、名义金额和后续退保价值，名义金额不等于退保价值。当前试算受余额限制，不是官方领取额度。")
+            st.write("反推按每年相同金额、末次提取后保留指定余额计算。目前主要适用第 6–29 个保单年度开始的长期提取。它不是官方最高额度，也不保证可以持续领取。分阶段、短期及很晚开始的方案验证较少。")
         continuous = mode == '连续提取'
         periods = []
         auto = False
         if continuous:
-            method = st.radio("提取金额", ["自动反推","指定每年金额"], horizontal=True)
+            method = st.radio("提取金额", ["自动反推","指定每年金额"], horizontal=True, help="自动反推：根据起止年龄和希望保留的余额推算每年金额；指定每年金额：自己填目标领取额。反推为当前算法演示，不是官方最高可领取额。")
             x,y = st.columns(2)
-            start = x.number_input("起始年龄", age+1, 101, max(age+6,61))
-            end = y.number_input("结束年龄", start, 101, max(start,90))
+            start = x.number_input("起始年龄", age+1, 101, max(age+6,61), help=f"填首次领取的年龄，领取发生于保单年度末。界面可输入 {age+1}–101 岁；当前自动试算最早 {age+6} 岁（第 6 个保单年度末），该年龄后才可试算。")
+            end = y.number_input("结束年龄", start, 101, max(start,90), help="填最后一次领取的年龄，必须不早于起始年龄且不超过 101 岁。起止年龄均计入领取年数；相同年龄表示只领取一次。")
             auto = method == "自动反推"
             if auto:
                 reserve = st.number_input("末次提取后希望至少保留（美元）",0,10**12,0,
-                                          help="填 0 仅取消额外的留存要求，仍受模型约束。")
+                                          help="填末次领取后至少要保留的演示退保价值（美元），用于反推领取额。可填 0–1,000,000,000,000；填 0 仅取消额外留存要求，仍受试算约束。")
                 cash = estimates.level_draw(age,annual,start,end,reserve)
                 if not cash:
                     st.warning("在当前范围内无法反推。请检查提取年期、年缴金额和留存要求，或改用指定金额。")
                     return
             else:
-                cash = st.number_input("每年提取（美元）",1,10**9,None)
+                cash = st.number_input("每年提取（美元）",1,10**9,None, help="填写每年希望领取的美元金额，不是累计金额。界面范围 1–1,000,000,000；实际能否试算取决于保费、年龄、领取时长及剩余价值，并非固定额度。")
                 if cash is None:
                     return
             periods.append((start,end,cash))
             v.update(d=start,e=end,f=cash,s=end)
         else:
-            st.warning("分阶段提取为探索性试算，样本少。单次提取填相同的起止年龄。")
-            count = st.radio("阶段数", [2,3],horizontal=True)
-            auto = st.checkbox("固定前面各阶段，自动反推最后阶段的年提取额")
+            st.warning("目前分阶段提取的验证范围有限，仅供探索。单次提取填相同的起止年龄。")
+            count = st.radio("阶段数", [2,3],horizontal=True, help="选择两个或三个不同领取阶段，分别填写起止年龄和每年金额。每段金额固定，阶段不得重叠。")
+            auto = st.checkbox("固定前面各阶段，自动反推最后阶段的年提取额", help="勾选后，前面阶段按你填写的金额领取，最后阶段按目标保留余额自动计算每年领取额；不保证实际可领取。")
             if auto:
-                reserve = st.number_input("最后阶段结束后希望保留（美元）",0,10**12,0)
+                reserve = st.number_input("最后阶段结束后希望保留（美元）",0,10**12,0, help="填最后一次领取后至少保留的退保价值（美元），用于反推末段每年金额。可填 0–1,000,000,000,000；0 仅取消额外保留要求，仍受试算约束。")
             for i in range(count):
                 x,y,z = st.columns(3)
-                start = x.number_input(f"阶段 {i+1} 开始年龄",age+1,101,None)
-                end = y.number_input(f"阶段 {i+1} 结束年龄",age+1,101,None)
+                start = x.number_input(f"阶段 {i+1} 开始年龄",age+1,101,None, help=f"填本阶段首次领取年龄；界面 {age+1}–101 岁，自动试算最早 {age+6} 岁，后续阶段须晚于前段结束年龄。")
+                end = y.number_input(f"阶段 {i+1} 结束年龄",age+1,101,None, help=f"填本阶段最后一次领取年龄，界面 {age+1}–101 岁；不可早于本段开始年龄，也不可和下一阶段重叠。起止年龄相同表示单次领取。")
                 if auto and i==count-1:
                     cash = None
                     if start and end and not any(None in row for row in periods):
@@ -173,7 +197,7 @@ def savings():
                             return
                         z.metric("末段每年提取", reports.fmt(cash))
                 else:
-                    cash = z.number_input(f"阶段 {i+1} 每年提取",1,10**9,None)
+                    cash = z.number_input(f"阶段 {i+1} 每年提取",1,10**9,None, help="填这一阶段每年相同的领取金额（美元），不是该段领取总额。界面 1–1,000,000,000；有效领取额取决于此前及本段领取安排和剩余价值。")
                 periods.append((start,end,cash))
             if any(None in row for row in periods):
                 st.info("请填完各阶段的提取安排。")
@@ -184,21 +208,21 @@ def savings():
         end = periods[-1][1]
         result = estimates.project(age,annual,periods)
         if periods[0][0]-age>29:
-            st.warning("开始年份超过主要样本范围，结果仅供探索。")
+            st.warning("开始年份超过当前主要验证范围，结果仅供探索。")
         if not result:
-            st.warning("超出样本范围或触及余额限制。请减少提取、推迟开始，或按正式建议书填写两个余额。")
-        manual = not result or st.checkbox("改用建议书中的提取后余额")
+            st.warning("超出当前试算范围或触及余额限制。请减少提取、推迟开始，或按正式建议书填写两个余额。")
+        manual = not result or st.checkbox("改用建议书中的提取后余额", help="需要改用正式建议书的末次领取后及 101 岁余额时勾选；超出现有试算范围会自动进入手填。")
         if manual:
             x,y = st.columns(2)
             ident = f"{prefix}{periods}"
-            g = x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=ident+'g')
-            h = g if end==101 else y.number_input("101 岁退保价值",0,10**12,None,key=ident+'h')
+            g = x.number_input(f"{end} 岁提取后余额",0,10**12,None,key=ident+'g', help=f"填正式建议书 {end} 岁最后一次领取后剩余的总退保价值（美元），不是当年领取额。手填范围 0–1,000,000,000,000。")
+            h = g if end==101 else y.number_input("101 岁退保价值",0,10**12,None,key=ident+'h', help="填写正式建议书在全部领取完成后、101 岁时的总退保价值（美元），用于长期余额概览。手填范围 0–1,000,000,000,000。")
             if g is None or h is None:
                 return
             source = "提取后余额为手填，其他金额为估算或手填"
         else:
             g,h = result
-            source = ("等额提取" if continuous else "分阶段提取（样本有限）") + "按历史模型试算，非官方额度"
+            source = ("等额提取" if continuous else "分阶段提取（验证范围有限）") + "按现有算法试算，非官方额度"
             if override:
                 source += "，不提取金额含手填"
         if auto:

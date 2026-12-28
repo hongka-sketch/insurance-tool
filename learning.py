@@ -1,6 +1,6 @@
 import streamlit as st
 
-from curriculum import COURSES
+from curriculum import COURSES, ANSWER_INDEX, PRACTICAL, UNIT_OUTCOMES, CAPSTONES
 
 LESSONS = {lesson[0]: (topic, lesson) for topic, group in COURSES.items() for lesson in group}
 PATHS = ("家庭与保障", "健康与理赔", "储蓄与投资", "服务与专业")
@@ -14,18 +14,25 @@ def choose(title):
 
 def answer(title, option):
     results = st.session_state['results']
-    results[title] = option == LESSONS[title][1][4]
+    results[title] = option == LESSONS[title][1][4 + ANSWER_INDEX[title]]
     st.session_state['response'] = option
 
 
 def index(results):
     query = st.text_input('搜索课程、案例和概念',placeholder='例如　自付额、红利、提取、除外、受益人')
     if query.strip():
-        matches = [t for t,(topic,lesson) in LESSONS.items() if query.strip() in topic + ''.join(lesson)]
+        matches = [t for t,(topic,lesson) in LESSONS.items() if query.strip() in topic + ''.join(lesson) + ''.join(PRACTICAL[t])]
         st.caption(f"找到 {len(matches)} 课")
         for title in matches:
             st.button(title,key='find'+title,on_click=choose,args=(title,))
         return
+    pending = [t for t in LESSONS if not results.get(t, False)]
+    if pending:
+        title = pending[0]
+        st.button("继续学习 · "+title, key="continue_lesson", on_click=choose, args=(title,), type="primary")
+    else:
+        st.success("全部课程已答对！可进入综合实战检验能否独立处理完整案例。")
+    st.caption("建议按需求分析 → 保险条款 → 现金流与回报 → 方案交付的顺序学习。已有基础可直接搜索主题。")
     for i, col in enumerate(st.columns(2)):
         for unit in range(i,4,2):
             with col.container(border=True):
@@ -38,6 +45,7 @@ def index(results):
                 for topic in topics:
                     count = sum(results.get(l[0],False) for l in COURSES[topic])
                     with st.expander(f"{topic}　{count}/{len(COURSES[topic])}"):
+                        st.caption(UNIT_OUTCOMES[topic])
                         for title,*_ in COURSES[topic]:
                             tag = '✓' if results.get(title) else '↺' if title in results else '○'
                             st.button(tag+'　'+title,key='start'+title,on_click=choose,args=(title,))
@@ -50,20 +58,29 @@ def lesson_page(title):
     st.button('← 课程目录',on_click=choose,args=(None,))
     st.caption(f"{topic}　/　第 {pos+1} 课")
     st.markdown('### '+name)
+    st.caption("学习目标："+UNIT_OUTCOMES[topic])
+    st.markdown("**一、原理与判断方法**")
     st.write(body)
     with st.container(border=True):
         st.markdown("**案例推演**")
         st.write(case)
+    task, worked = PRACTICAL[title]
+    with st.container(border=True):
+        st.markdown("**二、实操任务（先自己推演）**")
+        st.write(task)
+        with st.expander("查看标准做法与演算"):
+            st.write(worked)
+    st.markdown("**三、知识检验**")
     st.markdown('**'+question+'**')
     for i,option in enumerate((first,second)):
         st.button(('A　','B　')[i]+option,key=f'answer{pos}-{i}',on_click=answer,
                   args=(title,option),use_container_width=True)
     selected = st.session_state.get('response')
     if selected:
-        if selected==first:
+        if selected == (first, second)[ANSWER_INDEX[title]]:
             st.success('答对了。'+why)
         else:
-            st.warning('再想一步。'+why+' 已加入错题，答对后自动移出。')
+            st.warning('再想一步。正确选项：'+(first, second)[ANSWER_INDEX[title]]+'。'+why+' 已加入错题，答对后自动移出。')
     left,right = st.columns(2)
     if pos:
         left.button('上一课',on_click=choose,args=(order[pos-1],))
@@ -122,20 +139,75 @@ def practice():
         st.caption("每单位外币可兑换的本币金额。未计买卖差价及手续费。")
 
 
+
+def capstones():
+    st.subheader("综合实战")
+    st.caption("先完整阅读虚构客户情境，逐项判断，然后提交。练习目标是能独立完成顾问交付，而非只记产品卖点。")
+    selected = st.selectbox("选择实战情境", [case[0] for case in CAPSTONES], key="learning_case")
+    idx = [case[0] for case in CAPSTONES].index(selected)
+    _, scenario, questions, objective = CAPSTONES[idx]
+    st.write(scenario)
+    st.info(objective)
+    submissions = st.session_state.setdefault("case_submissions", {})
+    with st.form(key=f"case_form_{idx}"):
+        choices = [
+            st.radio(question, options, index=None, key=f"case_{idx}_{j}")
+            for j, (question, options, correct, why) in enumerate(questions)
+        ]
+        submitted = st.form_submit_button("提交并查看解析")
+    if submitted:
+        if any(choice is None for choice in choices):
+            st.warning("请先完成所有问题。")
+        else:
+            submissions[idx] = tuple(choices)
+    if idx in submissions:
+        recorded = submissions[idx]
+        score = sum(ans == q[1][q[2]] for ans, q in zip(recorded, questions))
+        st.metric("本次实战得分", f"{score} / {len(questions)}")
+        for answer, (question, options, correct, why) in zip(recorded, questions):
+            if answer == options[correct]:
+                st.success("答对："+question+"\n\n"+why)
+            else:
+                st.warning("待复习："+question+"\n\n正确判断："+options[correct]+"。"+why)
+        st.caption("可修改选项并再次提交；只保留本会话最近一次成绩。")
+    st.caption(f"已完成 {len(submissions)} / {len(CAPSTONES)} 个综合情境。")
+
+
+def checklist():
+    st.subheader("顾问实务工具箱")
+    st.caption("以下是可以照着执行的工作清单。只作学习演练，不在这里填写客户资料。")
+    for title, items in CHECKLISTS:
+        with st.expander(title):
+            for item in items:
+                st.markdown("- "+item)
+
+
+CHECKLISTS = [
+    ("初谈及家庭需求", ("确定目标、期限、币种；区分不可延迟与可调整目标。","按事件核对债务、生活费缺口、已有保障与可动用资产，防止重复计算。","检查现金流、未来缴费能力、利率／通胀或收入变化情景；记下未核实事项。","请客户复述核心目标和风险，并约定下一次沟通日期。")),
+    ("医疗与重疾说明", ("核对正式条款版本、年龄、性别、吸烟状况、保障期限及基本保额。","按定义、等待／存活／间隔期、组别与上限核查；区分保证与可变保障。","医疗费用逐项核查不合资格费用、项目限额、剩余自付额及共同分担。","明确直付、预授权和最终理赔之间区别；不可把申请等同于获批。")),
+    ("储蓄计划及概览检查", ("确认币种、供款人／受保人角色、缴费期及现金流时点。","保证、非保证、可兑现红利与终期权益分开；回报按真实时间计算。","多阶段提款检查年龄口径、次数、相互重叠、提取后结余。","单人／多人方案逐人校对金额与保费年期，核对输出表格及图片完整性。")),
+    ("核保、签发与理赔", ("依所问范围完整整理健康时间线，不用猜测代替事实。","核对书面核保回复、除外、加费或其他条件，并独立记录。","签发后对照正式文件与原方案，记录差异及实际确认。","按给付种类准备资料，留存收件证明、补件及下次跟进日期。")),
+    ("年度回顾及职业实践", ("复核家庭变化、资金用途、现存保障、受益及授权安排。","换保前评估退保损失、保障中断、重核保和旧权益。","核实资格、培训、利益冲突和活动有效期；拒绝用奖励替代客户利益。","对外分享采用虚构例子，移除身份资料与内部材料；按具体错误复盘。")),
+]
+
 def show():
-    st.subheader("顾问研习室")
+    st.subheader("顾问研习室 · 从知识到交付")
     results = st.session_state.setdefault('results',{})
     mistakes = [t for t,v in results.items() if not v]
     passed = sum(results.values())
     for col,(name,val) in zip(st.columns(3),[("已答对",f"{passed} / {len(LESSONS)}"),("待复习",len(mistakes)),("未练习",len(LESSONS)-len(results))]):
         col.metric(name,val)
     st.progress(passed/len(LESSONS))
-    st.caption("12 个单元 · 每课含案例、练习与解析。进度保存在当前会话，刷新或断开可能重置。")
-    page = st.radio('学习方式',['课程地图','错题复习','数字实验室'],horizontal=True,
+    st.caption(f"12 个单元 · {len(LESSONS)} 堂课 · 50 项实操任务 · {len(CAPSTONES)} 个综合情境。学习进度仅保存在当前会话，刷新或断开可能重置。")
+    page = st.radio('学习方式',['课程地图','综合实战','错题复习','数字实验室','实务工具箱'],horizontal=True,
                     on_change=choose,args=(None,))
     current = st.session_state.get('lesson')
     if current:
         lesson_page(current)
+    elif page=='综合实战':
+        capstones()
+    elif page=='实务工具箱':
+        checklist()
     elif page=='数字实验室':
         practice()
     elif page=='错题复习':
