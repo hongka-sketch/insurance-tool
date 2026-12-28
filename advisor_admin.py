@@ -87,8 +87,8 @@ def show():
     if current:
         st.success("已生成激活码，请立即复制并私下发送给对应人员。")
         st.code(current,language=None)
-        st.caption("后台不保存激活码明文；退出后台或隐藏后无法重新查看，忘记可撤销旧码再生成。")
-        if st.button("已复制，隐藏激活码",key="hide_new_code"):
+        st.caption("可在下方记录中随时查看有效激活码。请仅向对应人员私下发送。")
+        if st.button("已复制，关闭提示",key="hide_new_code"):
             st.session_state.pop("entrepreneur_admin_code",None)
             st.rerun()
     st.subheader("生成激活码")
@@ -117,9 +117,14 @@ def show():
     if not rows:
         st.info("尚未生成激活码。")
         return
-    table=[{"对应人员":r["label"],"生成时间（香港）":datetime.fromtimestamp(r["created"],HKT).strftime("%Y-%m-%d %H:%M"),"状态":"已撤销" if r["revoked"] else "有效","记录编号":r["id"][-8:]} for r in rows]
-    st.dataframe(table,hide_index=True,use_container_width=True)
-    active={r["id"]:f'{r["label"]} · {r["id"][-8:]}' for r in rows if not r["revoked"]}
+    table=[{"对应人员":r["label"],"激活码":r.get("code") or "待换发","生成时间（香港）":datetime.fromtimestamp(r["created"],HKT).strftime("%Y-%m-%d %H:%M")} for r in rows if not r["revoked"]]
+    if table: st.dataframe(table,hide_index=True,use_container_width=True)
+    else: st.info("目前没有有效激活码。")
+    history=[{"对应人员":r["label"],"撤销时间（香港）":datetime.fromtimestamp(r["revoked"],HKT).strftime("%Y-%m-%d %H:%M")} for r in rows if r["revoked"]]
+    if history:
+        with st.expander("已撤销记录"):
+            st.dataframe(history,hide_index=True,use_container_width=True)
+    active={r["id"]:f'{r["label"]} · {r.get("code") or "待换发"}' for r in rows if not r["revoked"]}
     if not active: return
     st.subheader("撤销激活码")
     with st.form("entrepreneur_admin_revoke"):

@@ -20,7 +20,7 @@ def api(path, payload=None, token=None):
         with urllib.request.urlopen(req, timeout=6) as response:
             return json.load(response)
     except urllib.error.HTTPError as exc:
-        return {"ok": False, "unavailable": exc.code != 401}
+        return {"ok": False, "unavailable": exc.code != 401, "limited": exc.code == 429}
     except Exception:
         return {"ok": False, "unavailable": True}
 
@@ -66,14 +66,17 @@ def show():
     if saved is None and not command:
         st.caption("正在恢复本设备的登录状态…")
     with st.form("advisor_activation", clear_on_submit=True):
-        code = st.text_input("激活码", type="password", placeholder="请输入管理员提供的激活码")
+        code = st.text_input("激活码", type="password", max_chars=8, placeholder="请输入8位数字激活码")
         submitted = st.form_submit_button("进入成长中心", type="primary")
     st.caption("激活后本设备365天内免登录，不限制设备数量。请妥善保管激活码。")
     if submitted:
-        result = api("/v1/activate", {"code": code.strip().upper()})
+        if not re.fullmatch(r"[0-9]{8}",code.strip()):
+            st.error("请输入8位数字激活码。")
+            return
+        result = api("/v1/activate", {"code": code.strip()})
         token = result.get("token", "")
         if result.get("ok") and isinstance(token, str) and TOKEN.fullmatch(token):
             st.session_state["advisor_token"] = token
             st.session_state["advisor_pending_cmd"] = "save"
             st.rerun()
-        st.error("暂时无法连接，请稍后重试。" if result.get("unavailable") else "激活码无效或已被撤销，请联系管理员。")
+        st.error("尝试次数过多，请稍后再试。" if result.get("limited") else "暂时无法连接，请稍后重试。" if result.get("unavailable") else "激活码无效或已被撤销，请联系管理员。")

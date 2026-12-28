@@ -5,7 +5,13 @@ const hex = bytes => [...new Uint8Array(bytes)].map(b=>b.toString(16).padStart(2
 const random = n => hex(crypto.getRandomValues(new Uint8Array(n)));
 const digest = async s => hex(await crypto.subtle.digest('SHA-256',enc.encode(s)));
 const now = () => Math.floor(Date.now()/1000);
-const CODE = /^BYI-[0-9A-F]{8}-[0-9A-F]{8}-[0-9A-F]{8}-[0-9A-F]{8}$/;
+const CODE = /^[0-9]{8}$/;
+const unhex = s => Uint8Array.from(s.match(/../g), x=>parseInt(x,16));
+const codeSecret = env => /^[a-f0-9]{64}$/.test(env.ADVISOR_CODE_KEY||'') ? env.ADVISOR_CODE_KEY : null;
+function numericCode(){ const a=new Uint32Array(1); do{crypto.getRandomValues(a);}while(a[0]>=4200000000); return String(a[0]%100000000).padStart(8,'0'); }
+async function codeKey(env){return crypto.subtle.importKey('raw',await crypto.subtle.digest('SHA-256',enc.encode('advisor-code-encryption:'+codeSecret(env))),{name:'AES-GCM'},false,['encrypt','decrypt']);}
+async function seal(env,code,id){const iv=crypto.getRandomValues(new Uint8Array(12));return hex(iv)+'.'+hex(await crypto.subtle.encrypt({name:'AES-GCM',iv,additionalData:enc.encode(id)},await codeKey(env),enc.encode(code)));}
+async function reveal(env,cipher,id){const [iv,data]=cipher.split('.');return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unhex(iv),additionalData:enc.encode(id)},await codeKey(env),unhex(data)));}
 const TOKEN = /^[0-9a-f]{64}$/;
 const headers = {'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','X-Frame-Options':'DENY','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
 const json = (d,status=200) => Response.json(d,{status,headers});
@@ -40,9 +46,17 @@ export default {async fetch(req,env){
   if(p==='/health'&&req.method==='GET')return json({ok:true});
   if(p==='/v1/activate'&&req.method==='POST'){
    let d;try{d=JSON.parse(await body(req,512));}catch{return json({ok:false},400);}
-   const code=typeof d?.code==='string'?d.code.trim().toUpperCase():'';
+   const code=typeof d?.code==='string'?d.code.trim():'';
    if(!CODE.test(code))return json({ok:false},401);
-   const r=await db.prepare('SELECT id FROM advisor_codes WHERE code_hash=? AND revoked IS NULL').bind(await digest(code)).first();
+   if(!codeSecret(env))return json({ok:false},503);
+   // Bounded attempts across both individual sources and distributed guessing.
+   const t=now(),ipEnd=(Math.floor(t/900)+1)*900,globalEnd=(Math.floor(t/3600)+1)*3600;
+   const ipBucket=await hmac(codeSecret(env),'activate:'+ipEnd+':'+(req.headers.get('CF-Connecting-IP')||'unknown'));
+   const bump=(bucket,end,limit)=>db.prepare('INSERT INTO advisor_activation_attempts(bucket,count,expires) VALUES(?,1,?) ON CONFLICT(bucket) DO UPDATE SET count=count+1 WHERE count<? RETURNING count').bind(bucket,end,limit);
+   const attempts=await db.batch([db.prepare('DELETE FROM advisor_activation_attempts WHERE expires<=?').bind(t),bump(ipBucket,ipEnd,30)]);
+   if(!attempts[1].results.length)return json({ok:false},429);
+   if(!await bump('global:'+globalEnd,globalEnd,200).first())return json({ok:false},429);
+   const r=await db.prepare('SELECT id FROM advisor_codes WHERE code_hash=? AND revoked IS NULL AND code_cipher IS NOT NULL').bind(await hmac(codeSecret(env),'advisor-code:'+code)).first();
    if(!r)return json({ok:false},401);
    const token=random(32),expiry=now()+SESSION;
    // Prevent stale or revoked codes from creating usable sessions; sessions verified by live join.
@@ -89,20 +103,27 @@ export default {async fetch(req,env){
   const adminHash=await authenticatedAdmin(req,env);
   if(!adminHash)return json({ok:false},401);
   if(p==='/v1/admin/list'){
-   const rows=await db.prepare('SELECT id,label,created,revoked FROM advisor_codes ORDER BY created DESC,id DESC').all();
-   return json({ok:true,rows:rows.results});
+   if(!codeSecret(env))return json({ok:false},503);
+   const rows=await db.prepare('SELECT id,label,created,revoked,code_cipher FROM advisor_codes ORDER BY created DESC,id DESC').all();
+   const list=[];for(const {code_cipher,...row} of rows.results){list.push({...row,code:!row.revoked&&code_cipher?await reveal(env,code_cipher,row.id):null});}
+   return json({ok:true,rows:list});
   }
   if(p==='/v1/admin/create'){
    const label=typeof d.label==='string'?d.label.trim():'',id=typeof d.nonce==='string'?d.nonce:'';
    if(!/^[0-9a-f]{32}$/.test(id)||!label||label.length>80)return json({ok:false},400);
-   const code='BYI-'+random(16).toUpperCase().match(/.{8}/g).join('-');
-   const created=await db.prepare('INSERT OR IGNORE INTO advisor_codes(id,code_hash,label,created) VALUES(?,?,?,?)').bind(id,await digest(code),label,now()).run();
-   return created.meta.changes===1?json({ok:true,code}):json({ok:false},409);
+   if(!codeSecret(env))return json({ok:false},503);
+   if(await db.prepare('SELECT 1 FROM advisor_codes WHERE id=?').bind(id).first())return json({ok:false},409);
+   for(let i=0;i<12;i++){
+    const code=numericCode();
+    const created=await db.prepare('INSERT OR IGNORE INTO advisor_codes(id,code_hash,label,created,code_cipher) VALUES(?,?,?,?,?)').bind(id,await hmac(codeSecret(env),'advisor-code:'+code),label,now(),await seal(env,code,id)).run();
+    if(created.meta.changes===1)return json({ok:true,code});
+   }
+   return json({ok:false},409);
   }
   if(p==='/v1/admin/revoke'){
    const id=typeof d.id==='string'?d.id:'';
    if(!/^[0-9a-f]{32}$/.test(id))return json({ok:false},400);
-   await db.batch([db.prepare('UPDATE advisor_codes SET revoked=? WHERE id=? AND revoked IS NULL').bind(now(),id),db.prepare('DELETE FROM advisor_sessions WHERE code_id=?').bind(id)]);
+   await db.batch([db.prepare('UPDATE advisor_codes SET revoked=?,code_cipher=NULL WHERE id=? AND revoked IS NULL').bind(now(),id),db.prepare('DELETE FROM advisor_sessions WHERE code_id=?').bind(id)]);
    return json({ok:true});
   }
   if(p==='/v1/admin/logout'){

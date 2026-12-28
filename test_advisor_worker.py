@@ -51,7 +51,8 @@ class WorkerTest(unittest.TestCase):
         code=result["code"]
         status,_,listing=c("/v1/admin/list",{},token=admin)
         self.assertEqual(status,200)
-        self.assertNotIn(code,json.dumps(listing))
+        self.assertRegex(code,r"^[0-9]{8}$")
+        self.assertTrue(any(r["id"]==nonce and r["code"]==code for r in listing["rows"]))
         self.assertTrue(any(r["id"]==nonce and r["label"]==post["label"] for r in listing["rows"]))
         self.assertEqual(c("/v1/admin/create",post,token=admin)[0],409)
         self.assertEqual(c("/v1/activate",{"code":"invalid"})[0],401)
@@ -69,6 +70,7 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(c("/v1/admin/revoke",{"id":nonce},token=admin)[0],200)
         self.assertEqual(c("/v1/session",{},token=b["token"])[0],401)
         self.assertEqual(c("/v1/activate",{"code":code})[0],401)
+        self.assertTrue(any(r["id"]==nonce and r["code"] is None for r in c("/v1/admin/list",{},token=admin)[2]["rows"]))
         self.assertEqual(c("/v1/admin/logout",{},token=admin)[0],200)
         self.assertEqual(c("/v1/admin/list",{},token=admin)[0],401)
         self.assertEqual(c("/v1/samples",{})[0],404)

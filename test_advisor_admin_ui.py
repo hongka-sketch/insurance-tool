@@ -9,14 +9,14 @@ class AdminUITest(unittest.TestCase):
         token="1999999999."+"a"*64+"."+"b"*64
         rows=[]
         calls=[]
-        code="BYI-00000000-00000000-00000000-00000001"
+        code="00000001"
         def req(action,data=None,token=None):
             calls.append(action)
             if action=="login":
                 return {"ok":True,"token":"1999999999."+"a"*64+"."+"b"*64} if data["password"]=="synthetic-12" else {"ok":False,"status":401}
             if action=="list":return {"ok":True,"rows":rows}
             if action=="create":
-                rows.append({"id":data["nonce"],"label":data["label"],"created":1798410500,"revoked":None})
+                rows.append({"id":data["nonce"],"label":data["label"],"created":1798410500,"revoked":None,"code":code})
                 return {"ok":True,"code":code}
             if action=="revoke":
                 rows[0]["revoked"]=1798410600
@@ -37,6 +37,8 @@ class AdminUITest(unittest.TestCase):
             next(b for b in app.button if b.label=="生成激活码").click().run()
             self.assertTrue(any(code in x.value for x in app.code))
             self.assertEqual(rows[0]["label"],"合成测试人员")
+            self.assertIn(code, str(app.dataframe[0].value))
+            self.assertNotIn("记录编号", str(app.dataframe[0].value))
             self.assertFalse(app.exception or app.error)
             next(c for c in app.checkbox if c.label.startswith("确认撤销")).check()
             next(b for b in app.button if b.label=="撤销激活码").click().run()
