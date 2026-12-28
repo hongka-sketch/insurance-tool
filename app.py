@@ -3,7 +3,7 @@ from pathlib import Path
 import streamlit as st
 
 import estimates
-import learning
+import advisor_access
 import reports
 import poster
 import samples
@@ -335,7 +335,7 @@ def upload():
 
 st.set_page_config(page_title="保险计划书工具", layout="centered")
 st.title("保险计划书工具")
-tabs = st.tabs(["上传计划书", "免上传计划书", "顾问资料"])
+tabs = st.tabs(["上传计划书", "免上传计划书", "顾问成长中心"])
 with tabs[0]:
     upload()
 with tabs[1]:
@@ -349,4 +349,4 @@ with tabs[1]:
                            key="estimate_health_product", help="按计划书上的保障类型选择单次保或多次保。不同类型适用不同试算条件，不能混用。")
         health(product, "一二三四".index(choice[0])+1)
 with tabs[2]:
-    learning.show()
+    advisor_access.show()

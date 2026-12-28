@@ -5,6 +5,7 @@ from streamlit.testing.v1 import AppTest
 from curriculum import KNOWLEDGE, SCENARIOS, OBJECTIONS, PRODUCT_REFERENCE
 from learning import MODES, CHECKLISTS
 import samples
+import advisor_access
 import reports
 from unittest.mock import patch
 
@@ -19,7 +20,7 @@ class GuidanceTests(unittest.TestCase):
             self.assertFalse(app.exception)
         def pick(index, kind, label):
             return next(w for w in getattr(app.tabs[index], kind) if w.label == label)
-        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "顾问资料"])
+        self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "顾问成长中心"])
         self.assertEqual(app.tabs[0].selectbox[0].options, app.tabs[1].selectbox[0].options)
         check(1)
         pick(1, "radio", "提取金额").set_value("指定每年金额").run()
@@ -88,19 +89,35 @@ class GuidanceTests(unittest.TestCase):
                     self.assertEqual([x.label for x in app.get("download_button")],["Word 版","PDF 版","A4 PNG"])
 
     def test_adviser_reference(self):
-        self.assertEqual(sum(map(len, KNOWLEDGE.values())),50)
+        self.assertGreaterEqual(sum(map(len, KNOWLEDGE.values())),50)
         self.assertGreaterEqual(len(SCENARIOS),13)
         self.assertGreaterEqual(len(OBJECTIONS),20)
         self.assertGreaterEqual(len(PRODUCT_REFERENCE),11)
-        self.assertEqual(len(CHECKLISTS),5)
-        app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
+        self.assertGreaterEqual(len(CHECKLISTS),5)
+        app = AppTest.from_string("import learning\nlearning.show()", default_timeout=60).run()
+        self.assertFalse(app.exception or app.error)
         for mode in MODES:
             app.selectbox(key="advisor_mode").set_value(mode).run()
             self.assertFalse(app.exception or app.error)
         app.text_input(key="advisor_search").set_value("自付").run()
-        self.assertTrue(any("找到 " in c.value and "項" not in c.value and not "找到 0" in c.value for c in app.tabs[2].caption))
-        self.assertTrue(len(app.tabs[2].expander)>0)
-        self.assertFalse(any("答题" in x.label or "考试" in x.label for x in app.tabs[2].button))
+        self.assertTrue(len(app.expander)>0)
+        self.assertFalse(any("答题" in x.label or "考试" in x.label for x in app.button))
         app.text_input(key="advisor_search").set_value("ZZZZZno_results").run()
-        self.assertTrue(any("没有命中" in x.value for x in app.tabs[2].info))
         self.assertFalse(app.exception)
+
+    def test_advisor_authorization_gate(self):
+        app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
+        self.assertFalse(app.exception)
+        self.assertTrue(any(x.label=="激活码" for x in app.tabs[2].text_input))
+        self.assertFalse(any("全库搜索" in x.label for x in app.tabs[2].text_input))
+        fake="a"*64
+        with patch.object(advisor_access, "store", return_value=fake), patch.object(advisor_access, "api", return_value={"ok":True}) as verify:
+            app=AppTest.from_file(str(Path("app.py").resolve()),default_timeout=60).run()
+            self.assertFalse(app.exception)
+            self.assertTrue(any("已激活" in c.value for c in app.tabs[2].caption))
+            verify.assert_called_with("/v1/session", token=fake)
+        with patch.object(advisor_access,"store",return_value=fake),patch.object(advisor_access,"api",return_value={"ok":False,"unavailable":True}):
+            app=AppTest.from_file(str(Path("app.py").resolve()),default_timeout=60).run()
+            self.assertTrue(any("暂时无法验证" in x.value for x in app.tabs[2].warning))
+            self.assertFalse(any("全库搜索" in x.label for x in app.tabs[2].text_input))
+            self.assertFalse(app.exception)

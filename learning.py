@@ -1,8 +1,11 @@
+import re
+
 import streamlit as st
 
 from curriculum import KNOWLEDGE, SCENARIOS, OBJECTIONS, PRODUCT_REFERENCE
+from growth_resources import RESOURCES, GROWTH, WORKFLOWS
 
-MODES = ("客户场景与话术", "常见客户疑问", "产品速查", "保险知识", "服务与交付清单", "参考计算器")
+MODES = ("成长中心首页", "新人实用资源", "客户场景与话术", "常见客户疑问", "产品速查", "业务办理流程", "职业成长与团队", "保险知识", "服务与交付清单", "参考计算器")
 
 
 def paragraphs(label, text):
@@ -58,14 +61,29 @@ def flatten(value):
     return " ".join(flatten(item) for item in value)
 
 
+def search_terms(query):
+    aliases = {"怎么预约会议室": "会议室 预约", "会议室怎么预约": "会议室 预约", "在哪预约会议室": "会议室 预约",
+               "会议室在哪里": "会议室", "如何预约会议室": "会议室 预约",
+               "怎么晋升": "晋升", "如何晋升": "晋升", "如何招募": "招募",
+               "怎么申请在职证明": "在职证明", "怎么申请公司信": "公司信",
+               "如何理赔": "理赔", "如何报销": "索偿", "怎么理赔": "理赔",
+               "怎么投保": "投保", "怎么找客户": "获客", "怎么带新人": "带教",
+               "医疗直付": "直付", "怎么学": "新人", "危疾守护宝": "CIP2"}
+    normal = query.strip().casefold().rstrip("？?！!")
+    normal = aliases.get(normal, normal).casefold()
+    return tuple(t for t in re.split(r"[\s，、,；;/]+", normal) if t)
+
+
 def match(entry, query):
     haystack = flatten(entry).casefold()
-    return all(term.casefold() in haystack for term in query.split())
+    return all(term in haystack for term in search_terms(query))
 
 
 def preview(entry, query):
     # Display a short, meaningful excerpt near the first matching text; no raw HTML.
-    terms = query.casefold().split()
+    terms = search_terms(query)
+    if not terms:
+        return ""
     for field in entry[1:]:
         for item in (field if isinstance(field, (tuple, list)) else [field]):
             i = item.casefold().find(terms[0])
@@ -80,11 +98,16 @@ def search_index(query):
         ("客户场景与话术", SCENARIOS, scenario_card),
         ("常见客户疑问", OBJECTIONS, objection_card),
         ("产品速查", PRODUCT_REFERENCE, product_card),
+        ("新人实用资源", RESOURCES, resource_card),
+        ("业务办理流程", WORKFLOWS, workflow_card),
+        ("职业成长与团队", GROWTH, growth_card),
     ]
     groups += [(topic, entries, concept_card) for topic, entries in KNOWLEDGE.items()]
     groups += [("服务与交付清单", CHECKLISTS, checklist_card)]
     found = [(title, [e for e in entries if match((title,e), query)], card) for title,entries,card in groups]
     count = sum(len(entries) for _, entries, _ in found)
+    terms = search_terms(query)
+    found.sort(key=lambda group: max((sum(term in e[0].casefold() for term in terms) for e in group[1]), default=0), reverse=True)
     st.caption(f"找到 {count} 项相关资料；点击标题展开详细内容。")
     for title, entries, card in found:
         if entries:
@@ -95,8 +118,76 @@ def search_index(query):
                     st.caption(excerpt)
                 card(entry)
     if not count:
-        st.info("没有命中。可以试试较短的关键词，例如：红利、自付、病房、提取、赔付、受益人。")
+        st.info("没有命中。可试短关键词，例如：会议室、名片、公司信、晋升、招募、红利、自付、提取、赔付。")
 
+
+
+def numbered(items):
+    for i, item in enumerate(items, 1):
+        st.markdown(f"**{i}.** {item}")
+
+
+def resource_card(entry):
+    title, tags, purpose, steps, check, following = entry
+    with st.expander(title):
+        st.caption(tags)
+        paragraphs("何时需要", purpose)
+        st.markdown("**具体怎么做**")
+        numbered(steps)
+        paragraphs("核实范围与注意事项", check)
+        paragraphs("接下来", following)
+
+
+def workflow_card(entry):
+    title, tags, steps, output, risk = entry
+    with st.expander(title):
+        st.caption(tags)
+        st.markdown("**业务步骤**")
+        numbered(steps)
+        paragraphs("应当留下什么", output)
+        paragraphs("注意事项", risk)
+
+
+def growth_card(entry):
+    title, tags, steps, check, following = entry
+    with st.expander(title):
+        st.caption(tags)
+        st.markdown("**怎么开展**")
+        numbered(steps)
+        paragraphs("如何判断已经可以继续", check)
+        paragraphs("下一步", following)
+
+
+def go_to(mode):
+    st.session_state["advisor_mode"] = mode
+    st.session_state["advisor_search"] = ""
+
+
+def home():
+    st.markdown("### 今天想解决什么？")
+    st.caption("按遇到的实际问题选资源，随时查阅，不要求考试或打卡。")
+    entries = [
+        ("新人快速上手", "找公司资源、会议室、名片、证明与服务入口。", "新人实用资源"),
+        ("产品与销售沟通", "三款产品看什么，客户问什么怎么解释。", "产品速查"),
+        ("客户面谈到售后", "需求、申请、核保、签发、理赔、年度回访。", "业务办理流程"),
+        ("职业成长与团队", "新人、成熟顾问、招募、带教、晋升与管理责任。", "职业成长与团队"),
+    ]
+    cols = st.columns(2)
+    for i,(title,detail,mode) in enumerate(entries):
+        with cols[i%2].container(border=True):
+            st.markdown("#### "+title)
+            st.write(detail)
+            st.button("打开 "+title, key=f"advisor_home_{i}", on_click=go_to, args=(mode,), use_container_width=True)
+    st.markdown("### 最常查的入口")
+    st.caption("直接展开步骤，不用先翻完整手册。")
+    resource_card(RESOURCES[0])
+    # Core useful reference cards are selected by title, not fragile numeric links.
+    for title in ("电子版理财顾问服务报告（FCSR）", "职业发展和财务计划：找对当前规则"):
+        item = next(e for e in RESOURCES if e[0] == title)
+        resource_card(item)
+    st.markdown("### 建议路线")
+    st.write("入职／资格 → 公司资源与产品 → 第一次面谈 → 正式投保与售后 → 客户长期服务 → 带教与团队发展。")
+    st.caption("这是按实际工作顺序整理的查阅路线；已经会的内容可以直接跳过。")
 
 def checklist_card(entry):
     title, items = entry
@@ -166,32 +257,46 @@ CHECKLISTS = [
 
 
 def show():
-    st.subheader("顾问随手查")
-    st.caption("客户问什么就查什么：查产品、找沟通说法、核对条款与服务流程。内容今后会逐步完善。")
-    query = st.text_input("全库搜索", placeholder="例如：自付额、分红实现率、换保、理赔", key="advisor_search")
+    st.subheader("顾问成长中心")
+    st.caption("从新人到独立顾问，再到团队带教：查公司资源、产品、实务沟通和办理路径。内容今后会逐步完善。")
+    query = st.text_input("全库搜索", placeholder="例如：会议室怎么预约、公司信、晋升、分红、直付", key="advisor_search")
     if query.strip():
         search_index(query.strip())
     else:
         mode = st.selectbox("选择想查询的资料", MODES, key="advisor_mode")
-        if mode == MODES[0]:
+        if mode == "成长中心首页":
+            home()
+        elif mode == "新人实用资源":
+            st.info("具体事项按已核对的 PIL 资料库栏目指引查阅；未实际核实的操作与限制也会标明，避免误导。")
+            for entry in RESOURCES:
+                resource_card(entry)
+        elif mode == "客户场景与话术":
             st.info("按客户的实际情况选择，展开查看开场、追问、解释及下一步。")
             for entry in SCENARIOS:
                 scenario_card(entry)
-        elif mode == MODES[1]:
+        elif mode == "常见客户疑问":
             st.caption("客户常问的问题及参考答法。请先理解客户真实需求，再用自己的话说明。")
             for entry in OBJECTIONS:
                 objection_card(entry)
-        elif mode == MODES[2]:
+        elif mode == "产品速查":
             st.warning("这里帮助定位关键功能与查阅方向；所列版本示例并非当前正式报价或理赔承诺。销售前须核对最新正式文件。")
             for entry in PRODUCT_REFERENCE:
                 product_card(entry)
-        elif mode == MODES[3]:
+        elif mode == "业务办理流程":
+            st.caption("按具体业务一步步做；不是强制任务或考核。每一步都以客户同意、实际权限、正式确认和安全渠道为前提。")
+            for entry in WORKFLOWS:
+                workflow_card(entry)
+        elif mode == "职业成长与团队":
+            st.caption("可按自己当前阶段自由阅读；路线仅供建议，职业资格、晋升及财务计划以当前正式规则为准。")
+            for entry in GROWTH:
+                growth_card(entry)
+        elif mode == "保险知识":
             topic = st.selectbox("知识主题", tuple(KNOWLEDGE), key="advisor_topic")
             for entry in KNOWLEDGE[topic]:
                 concept_card(entry)
-        elif mode == MODES[4]:
+        elif mode == "服务与交付清单":
             for entry in CHECKLISTS:
                 checklist_card(entry)
         else:
             practice()
-    st.caption("仅供顾问理解、沟通与查阅。具体保障、费用、条件及办理结果以适用正式文件或专业书面答复为准。")
+    st.caption("供获准的顾问日常理解、沟通与查阅，具体保障、费用、条件及办理结果以适用正式文件或专业书面答复为准。请勿在本中心输入客户身份或健康资料。")
