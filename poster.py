@@ -852,21 +852,55 @@ def render_original(product, people, document):
         return pix.tobytes('png')
 
 
-def render_a4(product, document):
+A4_PAGE_HEIGHT = 3508 / 3.1
+
+
+def _a4_body_layout(end, primary_end):
+    """Allocate spare vertical space, with more room for the lower sections.
+
+    The principal chart remains in a single linear segment so bar lengths
+    preserve their original ratios. Dense pages keep the existing layout.
+    """
+    extra = A4_PAGE_HEIGHT - 29 - end
+    if extra <= 0 or end <= 110:
+        return None
+    pivot = max(110, min(primary_end, end))
+    span = .83 * (pivot - 110) + 1.24 * (end - pivot)
+
+    def stretch(y):
+        if y <= 110:
+            return y
+        a = min(y, pivot) - 110
+        b = max(0, y - pivot)
+        return y + extra * (.83 * a + 1.24 * b) / span
+
+    return stretch, min(1.18, 1 + extra / (end - 110) * .45)
+
+
+def _render_a4_pass(product, document, layout=None):
     """Single A4 infographic: all figures originate in the populated Word.
     Summaries, bars and terse source-number cards replace prose appendices.
     No actuarial calculation or Word/PDF template modification.
     """
     accent=rgb(THEMES[product])
-    A4H=3508/3.1
+    A4H=A4_PAGE_HEIGHT
     seen=set()
+    stretch, text_scale = layout if layout else (lambda y: y, 1.)
+    body_active = True
+
+    def sy(y):
+        return stretch(y) if body_active and y > 110 else y
     with fitz.open() as out:
         page=out.new_page(width=800,height=6000)
         for face,font in FONTS.items():page.insert_font(fontname=face,fontbuffer=font.buffer)
         def rect(x,y,w,h,color):
-            if w>0 and h>0:page.draw_rect((x,y,x+w,y+h),color=None,fill=color)
+            if w>0 and h>0:
+                page.draw_rect((x,sy(y),x+w,sy(y+h) if y>110 else y+h),color=None,fill=color)
         def text(x,y,t,size=13,color=NAVY,face='Body',limit=728,align='left'):
             t=str(t);seen.update(re.findall(NUM,t))
+            if body_active and y>110:
+                y=sy(y)
+                size*=text_scale
             size=min(size,size*limit/max(1,width(t,size,face)))
             if not all(FONTS[face].has_glyph(ord(c)) for c in t):face='china-s';size=min(size,limit/max(1,len(t)))
             length=width(t,size,face) if face in FONTS else size*len(t)
@@ -908,6 +942,7 @@ def render_a4(product, document):
         text(30,64,{'TRST':'储蓄险','CIP2':'单次保','CIM3':'多次保'}[product]+' 计划书',30,WHITE,'Title')
         for i in range(6):page.draw_line((675+i*14,0),(721+i*14,103),color=rgb('2C4558'),width=.65)
         y=125
+        primary_end=125
         if product=='TRST':
             pay,amounts,chart,withdraw,residual=_legacy_savings(document)
             header=next((p.text.strip() for p in document.paragraphs if re.search(r'\d+岁人士',p.text)),'')
@@ -920,7 +955,7 @@ def render_a4(product, document):
                 y=section(y+14,'不提取时的退保价值','美元 · 人民币 · 总保费倍数')
                 chart_h=195 if withdraw else 350
                 rect(30,y,740,chart_h,WHITE);base=y+chart_h-47;hmax=chart_h-90;peak=max(1,max(number_value(v) for _,v,_,_ in chart));step=740/len(chart)
-                for i in range(1,4):page.draw_line((43,base-hmax*i/4),(757,base-hmax*i/4),color=LINE,width=.5,dashes='[2 3]')
+                for i in range(1,4):page.draw_line((43,sy(base-hmax*i/4)),(757,sy(base-hmax*i/4)),color=LINE,width=.5,dashes='[2 3]')
                 for i,(age,v,rmb,multiple) in enumerate(chart):
                     x=30+(i+.5)*step;h=hmax*number_value(v)/peak
                     rect(x-28,base-h,56,h,BRONZE if i==len(chart)-1 else accent)
@@ -929,6 +964,7 @@ def render_a4(product, document):
                     text(x,base+29,rmb+'万人民币',11,MUTED,limit=step-6,align='center')
                     text(x,base+42,multiple+' 倍',11,accent,'Strong',limit=step-6,align='center')
                 y+=chart_h+8
+            primary_end=y
             if withdraw:
                 y=section(y+13,'领取与余额','不同提取方式独立列示')
                 groups={}
@@ -1006,6 +1042,7 @@ def render_a4(product, document):
                     rect(x,yy+rh-8,cw-12,4,TINT);rect(x,yy+rh-8,(cw-12)*number_value(v)/peak,4,accent)
                 rect(39,yy+rh-1,721,.5,LINE)
             y+=25+len(ages)*rh+7
+            primary_end=y
         # Retain original numeric details as short contextual snippets rather
         # than long verbatim paragraphs. Historical marketing examples are
         # separately labeled, not presented as the customer's own benefits.
@@ -1072,7 +1109,15 @@ def render_a4(product, document):
         # Verify against the actual drawn page rather than the collected tokens.
         missing=set(re.findall(NUM,original))-set(re.findall(NUM,page.get_text()))
         if missing:raise ValueError('图片缺少原概览数值: '+','.join(sorted(missing)))
-        height=max(A4H,y+34)
+        if layout is None:
+            balanced = _a4_body_layout(y, primary_end)
+            if balanced is not None:
+                # First pass measured the original layout; render it afresh with
+                # reallocated vertical space instead of stretching a raster.
+                return _render_a4_pass(product, document, balanced)
+        bottom=sy(y)
+        body_active=False
+        height=max(A4H,bottom+(29 if layout else 34))
         rect(0,height-24,800,24,NAVY);text(30,height-8,'保险计划概览',11,GOLD,'Strong')
         if height>6000:raise ValueError('原概览超出图片排版范围')
         page.set_cropbox(fitz.Rect(0,0,800,height))
@@ -1088,6 +1133,11 @@ def render_a4(product, document):
                 img=Image.open(io.BytesIO(pix.tobytes('png'))).resize((2480,3508),Image.Resampling.LANCZOS)
                 b=io.BytesIO();img.save(b,format='PNG',dpi=(300,300));return b.getvalue()
             pix.set_dpi(300,300);return pix.tobytes('png')
+
+
+def render_a4(product, document):
+    """Render one 300dpi A4 PNG, balancing the vertical space when data is short."""
+    return _render_a4_pass(product, document)
 
 
 def render(product, people, doc):

@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import streamlit as st
 
 import estimates
@@ -10,7 +8,7 @@ import samples
 from uploads import read_health, read_savings
 
 
-def export(key, product, values, people, source, template, stages=(), html=False, uploaded=()):
+def export(key, product, values, people, source, template, stages=(), uploaded=()):
     if not st.button("生成概览", key=key, type="primary"):
         return
     try:
@@ -39,9 +37,6 @@ def export(key, product, values, people, source, template, stages=(), html=False
                     'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document'}[ext]
             col.download_button(title, data, f"{product}概览-{title}.{ext}", mime,
                                 key=key+ext+title, on_click="ignore", use_container_width=True)
-    if html and 'f' in values and 'i' in values:
-        content = reports.expression(Path("pic.html").read_text(), values)
-        st.download_button("原有 HTML 版", content, "概览.html", "text/html", on_click="ignore")
 
 
 def show_health(product, entries, key, source, uploaded=()):
@@ -57,12 +52,12 @@ def show_health(product, entries, key, source, uploaded=()):
     export(key, product, values, people, source, filename+'.docx', uploaded=uploaded)
 
 
-def show_savings(v, key, source, template='savings1.docx', stages=(), html=False, uploaded=()):
+def show_savings(v, key, source, template='savings1.docx', stages=(), uploaded=()):
     points = [(age, v[k]) for age, k in zip(estimates.AGES, 'ijklm') if age > v['a'] and v[k] is not None]
     person = dict(label=f"{v['a']} 岁  ·  {v['c']} 年缴  ·  美元保单",
                   metrics=[('每年保费', v['b']), ('累计保费', v['b']*v['c']), (f"不提取 · {points[-1][0]} 岁", points[-1][1])],
                   points=points)
-    export(key, 'TRST', v, [person], source, template, stages, html, uploaded)
+    export(key, 'TRST', v, [person], source, template, stages, uploaded=uploaded)
 
 
 UI_PRODUCT_NAMES = {'TRST': '储蓄险', 'CIP2': '单次保', 'CIM3': '多次保'}
@@ -319,7 +314,7 @@ def upload():
             if file:
                 v, stages = read_savings(file, extra)
                 show_savings(v,'upload',source,'savings2.docx' if '添加' in choice else 'savings1.docx',
-                             stages, html=True, uploaded=[file]+([extra] if extra else []))
+                             stages, uploaded=[file]+([extra] if extra else []))
         else:
             product = st.radio("产品",['CIP2','CIM3'],format_func=UI_PRODUCT_NAMES.get,horizontal=True)
             files = []
