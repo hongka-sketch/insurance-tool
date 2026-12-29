@@ -10,7 +10,8 @@ import reports
 from unittest.mock import patch
 
 class GuidanceTests(unittest.TestCase):
-    def test_guidance_and_coverage(self):
+    @patch("advisor_access.api", return_value={"ok":True,"estimate_enabled":True})
+    def test_guidance_and_coverage(self, _features):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
         def check(index):
             tab = app.tabs[index]
@@ -47,7 +48,8 @@ class GuidanceTests(unittest.TestCase):
             app.checkbox(key=code+"manual").check().run()
             check(i)
 
-    def test_upload_naming_guides_and_generic_labels(self):
+    @patch("advisor_access.api", return_value={"ok":True,"estimate_enabled":True})
+    def test_upload_naming_guides_and_generic_labels(self, _features):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
         tab = app.tabs[0]
         self.assertEqual(tab.warning[0].value, "新产品推出后，请立即通知开发者更新计划书解析。")
@@ -68,7 +70,8 @@ class GuidanceTests(unittest.TestCase):
             self.assertTrue(any(w.value==label for w in app.tabs[1].subheader))
         self.assertFalse(app.exception)
 
-    def test_multilife_estimates_do_not_write_samples(self):
+    @patch("advisor_access.api", return_value={"ok":True,"estimate_enabled":True})
+    def test_multilife_estimates_do_not_write_samples(self, _features):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
         for count, label, template in ((2,"二人重疾险","two"), (3,"三人重疾险","three"), (4,"四人重疾险","four")):
             app.selectbox(key="estimate_type").set_value(label).run()
@@ -108,18 +111,18 @@ class GuidanceTests(unittest.TestCase):
     def test_advisor_authorization_gate(self):
         app = AppTest.from_file(str(Path("app.py").resolve()), default_timeout=60).run()
         self.assertFalse(app.exception)
-        self.assertTrue(any(x.label=="激活码" for x in app.tabs[2].text_input))
+        self.assertTrue(any(x.label=="激活码" for x in app.tabs[-1].text_input))
         self.assertFalse(any("管理员入口" in x.label for x in app.get("link_button")))
-        self.assertTrue(any("365天" in c.value for c in app.tabs[2].caption))
-        self.assertFalse(any("全库搜索" in x.label for x in app.tabs[2].text_input))
+        self.assertTrue(any("365天" in c.value for c in app.tabs[-1].caption))
+        self.assertFalse(any("全库搜索" in x.label for x in app.tabs[-1].text_input))
         fake="a"*64
         with patch.object(advisor_access, "store", return_value=fake), patch.object(advisor_access, "api", return_value={"ok":True}) as verify:
             app=AppTest.from_file(str(Path("app.py").resolve()),default_timeout=60).run()
             self.assertFalse(app.exception)
-            self.assertTrue(any("已激活" in c.value for c in app.tabs[2].caption))
+            self.assertTrue(any("已激活" in c.value for c in app.tabs[-1].caption))
             verify.assert_called_with("/v1/session", token=fake)
         with patch.object(advisor_access,"store",return_value=fake),patch.object(advisor_access,"api",return_value={"ok":False,"unavailable":True}):
             app=AppTest.from_file(str(Path("app.py").resolve()),default_timeout=60).run()
-            self.assertTrue(any("暂时无法验证" in x.value for x in app.tabs[2].warning))
-            self.assertFalse(any("全库搜索" in x.label for x in app.tabs[2].text_input))
+            self.assertTrue(any("暂时无法验证" in x.value for x in app.tabs[-1].warning))
+            self.assertFalse(any("全库搜索" in x.label for x in app.tabs[-1].text_input))
             self.assertFalse(app.exception)

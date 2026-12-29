@@ -139,7 +139,8 @@ class OverviewTests(unittest.TestCase):
         self.assertTrue(any('92,500美金' in text for text in residual))
         self.assertTrue(any('56岁' in p.text and 'N/A' in p.text for p in original.paragraphs))
 
-    def test_interface(self):
+    @patch("advisor_access.api", return_value={"ok":True,"estimate_enabled":True})
+    def test_interface(self, _features):
         app = AppTest.from_file(str(Path('app.py').resolve()), default_timeout=60).run()
         self.assertEqual([t.label for t in app.tabs], ["上传计划书", "免上传计划书", "保险企业家成长中心"])
         self.assertEqual(app.tabs[0].selectbox[0].options, app.tabs[1].selectbox[0].options)

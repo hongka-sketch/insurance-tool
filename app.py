@@ -332,20 +332,24 @@ st.set_page_config(page_title="保险计划书工具", layout="centered")
 
 def main_page():
     st.title("保险计划书工具")
-    tabs = st.tabs(["上传计划书", "免上传计划书", "保险企业家成长中心"])
+    state = advisor_access.api("/v1/features")
+    show_estimate = state.get("ok") is True and state.get("estimate_enabled") is True
+    labels = ["上传计划书"] + (["免上传计划书"] if show_estimate else []) + ["保险企业家成长中心"]
+    tabs = st.tabs(labels)
     with tabs[0]:
         upload()
-    with tabs[1]:
-        st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 PNG A4 图片；未覆盖金额可按正式建议书手填。")
-        choice = st.selectbox("原模板", TEMPLATE_CHOICES, key="estimate_type",
-                             help="与上传计划书的模板选择一致。储蓄险支持不提取及连续、分阶段提取；重疾险支持一至四人，每人独立填写。")
-        if "储蓄" in choice:
-            savings(prefer_staged="添加" in choice)
-        else:
-            product = st.radio("产品", ["CIP2","CIM3"], format_func=UI_PRODUCT_NAMES.get, horizontal=True,
-                               key="estimate_health_product", help="按计划书上的保障类型选择单次保或多次保。不同类型适用不同试算条件，不能混用。")
-            health(product, "一二三四".index(choice[0])+1)
-    with tabs[2]:
+    if show_estimate:
+        with tabs[1]:
+            st.caption("选择计划书类型，填入试算条件即可生成 Word、PDF 和 PNG A4 图片；未覆盖金额可按正式建议书手填。")
+            choice = st.selectbox("原模板", TEMPLATE_CHOICES, key="estimate_type",
+                                 help="与上传计划书的模板选择一致。储蓄险支持不提取及连续、分阶段提取；重疾险支持一至四人，每人独立填写。")
+            if "储蓄" in choice:
+                savings(prefer_staged="添加" in choice)
+            else:
+                product = st.radio("产品", ["CIP2","CIM3"], format_func=UI_PRODUCT_NAMES.get, horizontal=True,
+                                   key="estimate_health_product", help="按计划书上的保障类型选择单次保或多次保。不同类型适用不同试算条件，不能混用。")
+                health(product, "一二三四".index(choice[0])+1)
+    with tabs[-1]:
         advisor_access.show()
 
 def private_admin_page():

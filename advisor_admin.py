@@ -91,6 +91,22 @@ def show():
         if st.button("已复制，关闭提示",key="hide_new_code"):
             st.session_state.pop("entrepreneur_admin_code",None)
             st.rerun()
+    st.subheader("功能开关")
+    features=request("features",token=token)
+    if features.get("ok") is not True:
+        fail(features)
+    else:
+        enabled=features.get("estimate_enabled") is True
+        with st.form("estimate_feature"):
+            show_estimate=st.checkbox("显示免上传计划书",value=enabled,
+                                      help="默认关闭。只控制免上传计划书入口，不影响上传计划书和数据采集。")
+            save=st.form_submit_button("保存开关")
+        if save:
+            response=request("features/update",{"estimate_enabled":show_estimate},token)
+            if response.get("ok") is True:
+                st.session_state["entrepreneur_admin_notice"]="免上传计划书开关已保存。"
+                st.rerun()
+            fail(response)
     st.subheader("生成激活码")
     nonce=st.session_state.get("entrepreneur_admin_nonce") or secrets.token_hex(16)
     st.session_state["entrepreneur_admin_nonce"]=nonce

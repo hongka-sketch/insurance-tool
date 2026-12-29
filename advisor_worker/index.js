@@ -44,6 +44,10 @@ export default {async fetch(req,env){
  const url=new URL(req.url),p=url.pathname,db=env.DB;
  try{
   if(p==='/health'&&req.method==='GET')return json({ok:true});
+  if(p==='/v1/features'&&req.method==='POST'){
+   const row=await db.prepare("SELECT enabled FROM advisor_features WHERE name='estimate'").first();
+   return json({ok:true,estimate_enabled:row?.enabled===1});
+  }
   if(p==='/v1/activate'&&req.method==='POST'){
    let d;try{d=JSON.parse(await body(req,512));}catch{return json({ok:false},400);}
    const code=typeof d?.code==='string'?d.code.trim():'';
@@ -102,6 +106,15 @@ export default {async fetch(req,env){
   }
   const adminHash=await authenticatedAdmin(req,env);
   if(!adminHash)return json({ok:false},401);
+  if(p==='/v1/admin/features'){
+   const row=await db.prepare("SELECT enabled FROM advisor_features WHERE name='estimate'").first();
+   return json({ok:true,estimate_enabled:row?.enabled===1});
+  }
+  if(p==='/v1/admin/features/update'){
+   if(typeof d.estimate_enabled!=='boolean')return json({ok:false},400);
+   await db.prepare("INSERT INTO advisor_features(name,enabled) VALUES('estimate',?) ON CONFLICT(name) DO UPDATE SET enabled=excluded.enabled").bind(d.estimate_enabled?1:0).run();
+   return json({ok:true,estimate_enabled:d.estimate_enabled});
+  }
   if(p==='/v1/admin/list'){
    if(!codeSecret(env))return json({ok:false},503);
    const rows=await db.prepare('SELECT id,label,created,revoked,code_cipher FROM advisor_codes ORDER BY created DESC,id DESC').all();
